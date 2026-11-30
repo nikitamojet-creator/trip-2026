@@ -306,6 +306,26 @@ details.adv>summary::-webkit-details-marker{display:none}
 .flist{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}
 .flist label{display:flex;align-items:center;gap:8px;background:var(--bg2);border-radius:12px;padding:8px 10px;color:var(--text);font-size:14px}
 .flist input{width:auto}
+/* напоминания от бота */
+.me-btn.bell{position:relative}
+.me-btn.bell.on::after{content:"";position:absolute;right:5px;top:4px;width:9px;height:9px;border-radius:50%;background:#3ddc84;box-shadow:0 0 0 2px rgba(255,255,255,.85)}
+.nsw{display:flex;align-items:center;gap:12px;width:100%;border:0;border-radius:16px;padding:15px 16px;margin:14px 0 2px;background:var(--bg2);color:var(--text);font-size:16px;font-weight:700;text-align:left}
+.nsw.on{background:color-mix(in srgb,var(--ok) 15%,var(--bg2))}
+.nsw small{display:block;font-size:12.5px;font-weight:400;color:var(--hint);margin-top:2px}
+.nsw i{flex:none;margin-left:auto;width:52px;height:31px;border-radius:999px;background:var(--line);position:relative;transition:background .2s}
+.nsw i::after{content:"";position:absolute;top:3px;left:3px;width:25px;height:25px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:transform .2s}
+.nsw.on i{background:var(--ok)}.nsw.on i::after{transform:translateX(21px)}
+.nsw[disabled]{opacity:.6}
+.nrow{display:flex;align-items:center;gap:12px;width:100%;border:0;background:none;color:var(--text);padding:10px 2px;border-top:1px solid var(--line);text-align:left;font-size:15px}
+.nrow:first-child{border-top:0}
+.nrow .ic{flex:none;width:36px;height:36px;border-radius:11px;display:grid;place-items:center;font-size:18px;background:var(--soft)}
+.nrow b{display:block;font-weight:600}.nrow small{display:block;color:var(--hint);font-size:12.5px;margin-top:1px}
+.nrow:not(.on) .ic{filter:grayscale(1);opacity:.5}.nrow:not(.on) b{color:var(--hint);font-weight:500}
+.nleads{gap:8px}.nleads .chip{padding:10px 14px;font-size:14px}
+.nnext>div{display:flex;gap:10px;padding:9px 0;border-top:1px solid var(--line);font-size:14px;line-height:1.35}.nnext>div:first-child{border-top:0}
+.nnext b{flex:none;width:104px;font-weight:600;font-variant-numeric:tabular-nums}
+.nstat{min-height:18px;margin:10px 4px 0;font-size:12.5px;color:var(--hint);text-align:center}.nstat.bad{color:var(--red)}.nstat.good{color:var(--ok)}
+.nwarn{margin:12px 0 0;padding:11px 13px;border-radius:14px;background:color-mix(in srgb,var(--warn) 14%,var(--bg2));font-size:14px;line-height:1.4}
 /* просмотр файлов: поверх всего, одинаково в Telegram и в браузере */
 .fv{position:fixed;inset:0;z-index:70;display:none;flex-direction:column;background:#15131d;color:#fff}
 .fv.open{display:flex}
@@ -499,7 +519,7 @@ nav.six button{font-size:10px}nav.six button b{font-size:19px}
 <header class="hero"><div class="wrap">
   <div class="hero-top">
     <div class="grow"><h1 id="title">Поездка</h1><div class="sub" id="subtitle"></div></div>
-    <button class="me-btn inv" id="invBtn" title="Пригласить">👥</button><button class="me-btn" id="meBtn"></button>
+    <button class="me-btn inv" id="invBtn" title="Пригласить">👥</button><button class="me-btn inv bell" id="bellBtn" title="Напоминания" hidden>🔔</button><button class="me-btn" id="meBtn"></button>
   </div>
   <div class="hero-row"><div class="seg-hero" id="viewSeg"><button data-view="mine">Моё</button><button data-view="all">Все</button></div>
     <div class="grow"><div class="ready"><span id="readyLabel"></span><span id="sync"></span></div><div class="bar"><i id="readyBar" style="width:0"></i></div></div></div>
@@ -1066,6 +1086,7 @@ function renderHeader() {
   else if (start && end && t <= end) sub += ` · день ${daysBetween(start, t) + 1} из ${daysBetween(start, end) + 1}`;
   $('#subtitle').textContent = sub;
   $('#meBtn').innerHTML = me ? `${av(me)}${esc(me)} ▾` : `<span class="av" style="--c:rgba(255,255,255,.3)">?</span>Кто ты?`;
+  nBell();
   const rows = stopsSorted().length ? summaryRows() : [];
   const tR = rows.filter(r => r.kind === 'move' || r.kind === 'home'), sR = rows.filter(r => (r.kind === 'move' || r.kind === 'extra') && !r.ns);
   const done = tR.filter(r => tState(r) === 'on').length + sR.filter(r => sState(r) === 'on').length, total = tR.length + sR.length;
@@ -2414,7 +2435,7 @@ function lockScroll(on) {
 }
 function openSheet(html, o = {}) {
   const sh = $('#sheet'), inn = $('#sheetIn'), bg = $('#sheetBg');
-  sheetGuard = o.guard || null; sheetDirty = false; exf = null;
+  sheetGuard = o.guard || null; sheetDirty = false; exf = null; nf = null;
   inn.innerHTML = html; inn.scrollTop = 0; $('#sheetFoot').innerHTML = o.foot || '';
   sh.style.transform = ''; sh.classList.remove('dragging'); bg.style.opacity = ''; bg.style.display = 'block';
   lockScroll(true);
@@ -2423,7 +2444,7 @@ function openSheet(html, o = {}) {
 }
 function closeSheet() {
   const sh = $('#sheet'), bg = $('#sheetBg');
-  cityOpen = null; sheetGuard = null; sheetDirty = false; ed = null; exf = null;
+  cityOpen = null; sheetGuard = null; sheetDirty = false; ed = null; exf = null; nf = null;
   sh.style.transform = ''; sh.classList.remove('open', 'dragging'); bg.classList.remove('open'); bg.style.opacity = '';
   setTimeout(() => { if (!sh.classList.contains('open')) bg.style.display = 'none'; }, 280);
   lockScroll(false);
@@ -2547,6 +2568,102 @@ function openForm(sec, id, preset = {}) {
     put(sec, id || uid(), out); haptic('medium'); closeSheet(); toast('Сохранено');
   };
 }
+/* --- напоминания от бота ---
+   Каждый участник настраивает их себе сам. Настройки хранит сервер (server/Code.gs) по номеру пользователя Telegram,
+   поэтому включить их можно только из Telegram. Здесь лежит копия последнего ответа, чтобы экран открывался сразу. */
+const NKEY = 'trip-notify-' + (TRIP || 'none');
+const N_KINDS = [['go', '✈️', 'Выезды и переезды', 'рейсы, поезда, паромы, автобусы'], ['stay', '🏨', 'Жильё', 'заселение и выезд'],
+  ['todo', '🔎', 'Что ещё не куплено', 'за неделю и за два дня до даты'], ['edit', '✏️', 'Что изменили другие', 'сводкой, не чаще раза в полчаса']];
+const N_LEADS = [['eve', 'Накануне вечером'], ['morn', 'Утром в этот день'], ['h3', 'За 3 часа'], ['h1', 'За час']];
+const N_DEF = { on: 0, k: ['go', 'stay', 'todo'], l: ['eve', 'h3'] };
+let nf = null;
+const nCan = () => inTG && !!CFG.sendUrl && !!CFG.firebase && !!tg.initDataUnsafe?.user?.id;
+function nLoad() { try { const x = JSON.parse(ls.get(NKEY)); return x && Array.isArray(x.k) && Array.isArray(x.l) ? x : { ...N_DEF }; } catch { return { ...N_DEF }; } }
+function nStore(x) { ls.set(NKEY, JSON.stringify({ on: x.on ? 1 : 0, k: x.k, l: x.l })); nBell(); }
+function nBell() { const b = $('#bellBtn'); if (!b) return; b.hidden = !(TRIP && CFG.sendUrl && CFG.firebase); b.classList.toggle('on', !!nLoad().on); }
+function nHtml() {
+  const x = nf.s, on = !!x.on;
+  if (!nCan()) return `<h2>🔔 Напоминания</h2><div class="muted" style="margin-bottom:14px">Бот напомнит о рейсе, заселении и о том, что ещё не куплено. Пишет он в Telegram, поэтому и включаются напоминания там.</div>
+    <a class="btn pri ext" style="display:block;text-align:center" href="${esc(tgUrl(TRIP))}" target="_blank" rel="noopener">Открыть поездку в Telegram</a>`;
+  let h = `<h2>🔔 Напоминания</h2><div class="muted">Бот пришлёт их тебе в Telegram. У каждого участника свои настройки.</div>
+    <button class="nsw ${on ? 'on' : ''}" data-non ${nf.busy === 'on' ? 'disabled' : ''}><span>${nf.busy === 'on' ? 'Включаю…' : on ? 'Напоминания включены' : 'Включить напоминания'}<small>${on ? (me ? 'для тебя: ' + esc(me) : 'обо всех событиях поездки') : 'о рейсах, заселении и о том, что не куплено'}</small></span><i></i></button>`;
+  if (nf.blocked && on) h += `<div class="nwarn">Бот не смог тебе написать, и напоминания остановились. Выключи и включи их заново.</div>`;
+  if (on) {
+    if (!me && people().length) h += `<div class="nwarn">Не указано, кто ты в поездке, поэтому напомню обо всём. <a href="#" data-openme>Указать</a></div>`;
+    h += `<div class="h2">О чём</div><div>${N_KINDS.map(([k, ic, t, d]) => `<button class="nrow ${x.k.includes(k) ? 'on' : ''}" data-nk="${k}"><span class="ic">${ic}</span><span class="grow"><b>${t}</b><small>${d}</small></span><span class="ck ${x.k.includes(k) ? 'on' : ''}">${x.k.includes(k) ? '✓' : ''}</span></button>`).join('')}</div>`;
+    if (x.k.includes('go') || x.k.includes('stay')) h += `<div class="h2">Когда</div><div class="chips nleads">${N_LEADS.map(([k, t]) => `<button class="chip ${x.l.includes(k) ? 'on' : ''}" data-nl="${k}">${t}</button>`).join('')}</div>
+      <div class="hint-s" style="margin:8px 4px 0">По местному времени города: вечером в 20:00, утром в 8:00. «За 3 часа» и «За час» работают для билетов, где указано время.</div>`;
+    h += `<div class="h2">Ближайшие</div><div class="nnext">${nf.next === null ? '<div class="muted">Считаю…</div>'
+      : nf.next.length ? nf.next.map(r => `<div><b>${esc(r.when)}</b><span>${esc(r.text)}</span></div>`).join('')
+      : `<div class="muted">${!x.k.length ? 'Выбери выше, о чём напоминать.'
+        : (x.k.includes('go') || x.k.includes('stay')) && !x.l.length && !x.k.includes('todo') ? 'Выбери выше, когда напоминать.'
+        : x.k.length === 1 && x.k[0] === 'edit' ? 'Сводка придёт, когда кто-то из участников что-нибудь изменит.'
+        : 'Пока напоминать не о чем. Появятся билеты и жильё с датами, и они будут здесь.'}</div>`}</div>`;
+  }
+  return h + `<div class="nstat ${nf.cls || ''}" id="nStat">${nf.stat || ''}</div>`;
+}
+function nPaint() { if (!nf) return; const inn = $('#sheetIn'), y = inn.scrollTop; inn.innerHTML = nHtml(); inn.scrollTop = y; }
+function nStat(t, cls) { if (!nf) return; nf.stat = t; nf.cls = cls || ''; const el = $('#nStat'); if (el) { el.innerHTML = t; el.className = 'nstat ' + (cls || ''); } }
+async function openNotify() {
+  openSheet('');
+  const cur = nf = { s: nLoad(), next: null, stat: '', busy: '' };
+  if (!nf.s.on) nf.next = [];
+  nPaint();
+  if (!nCan()) return;
+  try {   // сверяемся с сервером: настройки могли поменять на другом устройстве
+    const j = await botPost({ a: 'nget' });
+    if (nf !== cur || !j?.ok) return;
+    if (j.s) { nf.s = { on: 1, k: j.s.k, l: j.s.l }; nf.blocked = !!j.s.blocked; nf.next = j.next || []; }
+    else { nf.s = { ...nf.s, on: 0 }; nf.next = []; }
+    nStore(nf.s); nPaint();
+  } catch (err) { console.error(err); if (nf === cur) { if (nf.next === null) nf.next = []; nPaint(); nStat('Не получилось свериться с ботом. Проверь интернет', 'bad'); } }
+}
+const N_ERR = { auth: 'Telegram не подтвердил вход. Закрой приложение и открой его заново из бота', not_found: 'Поездка не найдена', full: 'Слишком много подписок, напиши владельцу бота', no_token: 'Напоминания ещё не настроены' };
+// Отправить настройки боту. При первом включении бот сразу пишет в чат: так и проверяется, что писать ему можно.
+async function nSave(turningOn) {
+  const cur = nf; if (!cur) return;
+  const body = { a: 'nset', s: { on: cur.s.on ? 1 : 0, n: me || '', k: cur.s.k, l: cur.s.l } };
+  nStat('Сохраняю…');
+  let j = null;
+  try {
+    j = await botPost(body);
+    if (j?.error === 'write') {
+      if (nf === cur) nStat('Telegram спросит, можно ли боту писать тебе. Разреши');
+      const ok = await fvAskWrite();
+      if (ok) j = await botPost(body);
+    }
+  } catch (err) { console.error(err); j = null; }
+  if (nf !== cur) { if (j?.ok) nStore({ on: !!j.s, k: body.s.k, l: body.s.l }); return; }
+  cur.busy = '';
+  if (!j?.ok) {
+    if (turningOn) { cur.s.on = 0; cur.next = []; }
+    nPaint();
+    return nStat(!j ? 'Не получилось связаться с ботом. Проверь интернет и попробуй ещё раз' : j.error === 'write' ? SEND_START.replace('«Прислать в чат»', '«Включить напоминания»') : N_ERR[j.error] || 'Не получилось сохранить. Попробуй ещё раз', 'bad');
+  }
+  cur.blocked = false; cur.next = j.next || []; nStore(cur.s); nPaint();
+  nStat(turningOn ? '✓ Включено. Бот написал тебе в чат' : cur.s.on ? '✓ Сохранено' : 'Напоминания выключены', 'good');
+  if (turningOn) haptic('medium');
+}
+function notifyClick(e, T) {
+  if (!nf || !T.closest('#sheet')) return false;
+  let b;
+  if (T.closest('[data-non]')) {
+    if (nf.busy) return true;
+    nf.s.on = nf.s.on ? 0 : 1;
+    if (nf.s.on) { if (!nf.s.k.length) nf.s.k = [...N_DEF.k]; if (!nf.s.l.length) nf.s.l = [...N_DEF.l]; nf.busy = 'on'; nf.next = null; } else nf.next = [];
+    nPaint(); clearTimeout(nf.tm); nSave(!!nf.s.on);
+    return true;
+  }
+  const tog = (arr, v, order) => order.filter(x => (x === v) !== arr.includes(x));
+  if ((b = T.closest('[data-nk]'))) nf.s.k = tog(nf.s.k, b.dataset.nk, N_KINDS.map(x => x[0]));
+  else if ((b = T.closest('[data-nl]'))) nf.s.l = tog(nf.s.l, b.dataset.nl, N_LEADS.map(x => x[0]));
+  else return false;
+  haptic(); nPaint(); nStat('');
+  clearTimeout(nf.tm); const cur = nf; nf.tm = setTimeout(() => { if (nf === cur && cur.s.on) nSave(false); }, 700);   // несколько нажатий подряд уходят одним запросом
+  return true;
+}
+// Участник выбрал себе другое имя: напоминания должны идти уже по нему.
+function nRename() { const x = nLoad(); if (x.on && nCan()) botPost({ a: 'nset', s: { on: 1, n: me || '', k: x.k, l: x.l } }).catch(() => {}); }
 /* --- просмотр файлов (ваучеры, билеты, чеки) ---
    В мини-приложении Telegram встроенный просмотр PDF и обычное скачивание не работают: на Android скачивания
    выключены совсем, на iPhone запрещено меню по долгому нажатию. Поэтому PDF рисуем сами (pdf.js),
@@ -2661,12 +2778,13 @@ const SEND_ERR = {
   no_token: 'Отправка в чат ещё не настроена',
 };
 const SEND_START = 'Бот ещё не может тебе написать. <button data-fvchat>Открой чат с ботом</button>, нажми там «Запустить», потом вернись и нажми «Прислать в чат» ещё раз';
-async function fvPost(c) {
+async function botPost(body) {
   const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 45000);
   // тело строкой: тогда браузер шлёт простой запрос без предварительной проверки, которую Apps Script не умеет
-  try { return await (await fetch(CFG.sendUrl, { method: 'POST', body: JSON.stringify({ t: TRIP, f: c.fid, initData: tg.initData }), signal: ctl.signal })).json(); }
+  try { return await (await fetch(CFG.sendUrl, { method: 'POST', body: JSON.stringify({ t: TRIP, initData: tg.initData, ...body }), signal: ctl.signal })).json(); }
   finally { clearTimeout(tm); }
 }
+const fvPost = c => botPost({ f: c.fid });
 // Разрешение боту писать первым. true / false, а null значит, что Telegram не ответил (старое приложение): ждём не дольше 25 секунд.
 function fvAskWrite() {
   return new Promise(res => {
@@ -2815,7 +2933,7 @@ function openMe(first) {
     <div class="btns"><button class="chip" id="exp">⬇️ Скачать копию</button><button class="chip" id="expCopy">📋 Копировать JSON</button><label class="chip">⬆️ Загрузить<input type="file" id="imp" accept=".json,application/json" hidden></label></div>`}`);
 }
 function setMe(p, silent) {
-  me = p; ls.set(ME_KEY, p); pend.clear();
+  me = p; ls.set(ME_KEY, p); pend.clear(); nRename();
   closeSheet(); render(); if (!silent) toast('Привет, ' + p + '!');
 }
 function openMetaForm() {
@@ -2854,6 +2972,7 @@ document.addEventListener('click', e => {
   if (T.closest('[data-home]')) { goTrip(''); return; }
   if (T.closest('[data-openme]')) { e.preventDefault(); closeSheet(); setTimeout(() => openMe(false), 250); return; }
   if (moneyClick(e, T)) return;
+  if (notifyClick(e, T)) return;
   const a = T.closest('a.ext');
   if (a) { e.stopPropagation(); if (inTG) { e.preventDefault(); const u = a.href; /^https:\/\/t\.me\//.test(u) ? tg.openTelegramLink(u) : tg.openLink(u); } return; }
   if (T.closest('a[href^="tel:"]')) { e.stopPropagation(); return; }
@@ -2959,6 +3078,7 @@ document.addEventListener('change', e => {
 });
 $('#nav').onclick = e => { const b = e.target.closest('button[data-tab]'); if (b) go(b.dataset.tab); };
 $('#meBtn').onclick = () => openMe(false);
+$('#bellBtn').onclick = openNotify;
 $('#invBtn').onclick = () => openInvite();
 $('#pendSave').onclick = savePend;
 $('#pendCancel').onclick = () => { pend.clear(); render(); toast('Отметки отменены'); };
