@@ -2606,23 +2606,24 @@ function nPaint() { if (!nf) return; const inn = $('#sheetIn'), y = inn.scrollTo
 function nStat(t, cls) { if (!nf) return; nf.stat = t; nf.cls = cls || ''; const el = $('#nStat'); if (el) { el.innerHTML = t; el.className = 'nstat ' + (cls || ''); } }
 async function openNotify() {
   openSheet('');
-  const cur = nf = { s: nLoad(), next: null, stat: '', busy: '' };
+  const cur = nf = { s: nLoad(), next: null, stat: '', busy: '', rev: 0 };   // rev растёт с каждым нажатием
   if (!nf.s.on) nf.next = [];
   nPaint();
   if (!nCan()) return;
   try {   // сверяемся с сервером: настройки могли поменять на другом устройстве
     const j = await botPost({ a: 'nget' });
     if (nf !== cur || !j?.ok) return;
+    if (cur.rev) return;   // пока ждали ответа, человек уже что-то нажал: его выбор новее этого ответа
     if (j.s) { nf.s = { on: 1, k: j.s.k, l: j.s.l }; nf.blocked = !!j.s.blocked; nf.next = j.next || []; }
     else { nf.s = { ...nf.s, on: 0 }; nf.next = []; }
     nStore(nf.s); nPaint();
-  } catch (err) { console.error(err); if (nf === cur) { if (nf.next === null) nf.next = []; nPaint(); nStat('Не получилось свериться с ботом. Проверь интернет', 'bad'); } }
+  } catch (err) { console.error(err); if (nf === cur && !cur.rev) { if (nf.next === null) nf.next = []; nPaint(); nStat('Не получилось свериться с ботом. Проверь интернет', 'bad'); } }
 }
 const N_ERR = { auth: 'Telegram не подтвердил вход. Закрой приложение и открой его заново из бота', not_found: 'Поездка не найдена', full: 'Слишком много подписок, напиши владельцу бота', no_token: 'Напоминания ещё не настроены' };
 // Отправить настройки боту. При первом включении бот сразу пишет в чат: так и проверяется, что писать ему можно.
 async function nSave(turningOn) {
   const cur = nf; if (!cur) return;
-  const body = { a: 'nset', s: { on: cur.s.on ? 1 : 0, n: me || '', k: cur.s.k, l: cur.s.l } };
+  const body = { a: 'nset', s: { on: cur.s.on ? 1 : 0, n: me || '', k: cur.s.k, l: cur.s.l } }, rev = cur.rev;
   nStat('Сохраняю…');
   let j = null;
   try {
@@ -2640,8 +2641,10 @@ async function nSave(turningOn) {
     nPaint();
     return nStat(!j ? 'Не получилось связаться с ботом. Проверь интернет и попробуй ещё раз' : j.error === 'write' ? SEND_START.replace('«Прислать в чат»', '«Включить напоминания»') : N_ERR[j.error] || 'Не получилось сохранить. Попробуй ещё раз', 'bad');
   }
+  if (cur.rev !== rev) { nPaint(); return; }   // успели нажать ещё: следом уйдёт новый запрос, он и покажет итог
+  cur.s = { on: j.s ? 1 : 0, k: j.s ? j.s.k : cur.s.k, l: j.s ? j.s.l : cur.s.l };
   cur.blocked = false; cur.next = j.next || []; nStore(cur.s); nPaint();
-  nStat(turningOn ? '✓ Включено. Бот написал тебе в чат' : cur.s.on ? '✓ Сохранено' : 'Напоминания выключены', 'good');
+  nStat(turningOn ? (j.msg ? '✓ Включено. Бот написал тебе в чат' : '✓ Включено') : cur.s.on ? '✓ Сохранено' : 'Напоминания выключены', 'good');
   if (turningOn) haptic('medium');
 }
 function notifyClick(e, T) {
@@ -2649,7 +2652,7 @@ function notifyClick(e, T) {
   let b;
   if (T.closest('[data-non]')) {
     if (nf.busy) return true;
-    nf.s.on = nf.s.on ? 0 : 1;
+    nf.rev++; nf.s.on = nf.s.on ? 0 : 1;
     if (nf.s.on) { if (!nf.s.k.length) nf.s.k = [...N_DEF.k]; if (!nf.s.l.length) nf.s.l = [...N_DEF.l]; nf.busy = 'on'; nf.next = null; } else nf.next = [];
     nPaint(); clearTimeout(nf.tm); nSave(!!nf.s.on);
     return true;
@@ -2658,7 +2661,7 @@ function notifyClick(e, T) {
   if ((b = T.closest('[data-nk]'))) nf.s.k = tog(nf.s.k, b.dataset.nk, N_KINDS.map(x => x[0]));
   else if ((b = T.closest('[data-nl]'))) nf.s.l = tog(nf.s.l, b.dataset.nl, N_LEADS.map(x => x[0]));
   else return false;
-  haptic(); nPaint(); nStat('');
+  nf.rev++; haptic(); nPaint(); nStat('');
   clearTimeout(nf.tm); const cur = nf; nf.tm = setTimeout(() => { if (nf === cur && cur.s.on) nSave(false); }, 700);   // несколько нажатий подряд уходят одним запросом
   return true;
 }
