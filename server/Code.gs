@@ -431,16 +431,18 @@ function notifySet(req) {
     if (!Object.keys(st.u).length && Object.keys(props().getProperties()).filter(function (key) { return key.slice(0, 2) === 'n:'; }).length >= MAX_TRIPS) return { ok: false, error: 'full' };
   }
   const z = zones(d), next = nextList(remindersFor(d, sub, z), Date.now(), 4); z.flush();
+  let msg = 0;
   if (!had || had.b) {                             // первое включение: сообщение заодно проверяет, что бот может писать
     const first = next[0] ? '\n\nБлижайшее: ' + next[0].when + '\n' + next[0].text : '\n\nПока напоминать не о чем: появятся билеты и жильё, и я напишу.';
     const j = pushMsg(w.id, req.t, '🔔 Напоминания включены: «' + (d.meta.title || 'Поездка') + '».' + first);
     if (!j.ok) return { ok: false, error: j.error_code === 403 ? 'write' : 'telegram' };
+    msg = 1;
   }
   st.u[w.id] = sub;
   if (st.lg == null) st.lg = Date.now();           // изменения считаем с этого момента, а не за всю историю
   st.nx = 0;                                       // пересчитать при ближайшей проверке
   subsSave(req.t, st);
-  return { ok: true, s: { on: 1, n: sub.n, k: sub.k, l: sub.l, blocked: 0 }, next: next };
+  return { ok: true, s: { on: 1, n: sub.n, k: sub.k, l: sub.l, blocked: 0 }, next: next, msg: msg };
 }
 
 /* --- проверка по расписанию --- */
@@ -465,14 +467,18 @@ function tickTrip(trip, st, now) {
   const z = zones(d), from = Math.max(st.last || now - 600000, now - 3 * 3600000);   // после простоя старое не досылаем
   let nextDue = Infinity, wantEdits = false;
   const ids = Object.keys(st.u).filter(function (id) { return st.u[id] && !st.u[id].b; });
-  const say = function (id, text) { const j = pushMsg(id, trip, text); if (!j.ok && j.error_code === 403) st.u[id].b = 1; }; // бота остановили: больше не пишем
+  const say = function (id, text, what) {
+    const j = pushMsg(id, trip, text);
+    console.log(what + ' → Telegram: ' + (j.ok ? 'принято' : 'отказ ' + (j.error_code || '') + ' ' + (j.description || '')));
+    if (!j.ok && j.error_code === 403) st.u[id].b = 1;   // бота остановили: больше не пишем
+  };
   ids.forEach(function (id) {
     const sub = st.u[id], list = remindersFor(d, sub, z);
     const due = list.filter(function (r) { return r.at > from && r.at <= now; });
     const fut = list.filter(function (r) { return r.at > now; });
     if (fut.length) nextDue = Math.min(nextDue, fut[0].at);
     if ((sub.k || []).indexOf('edit') >= 0) wantEdits = true;
-    if (due.length) say(id, due.map(function (r) { return r.text; }).join('\n\n'));
+    if (due.length) say(id, due.map(function (r) { return r.text; }).join('\n\n'), 'напоминание (событий: ' + due.length + ')');
   });
   z.flush();
   if (wantEdits) {
@@ -493,7 +499,7 @@ function tickTrip(trip, st, now) {
           });
         });
         for (let i = 0; i < lines.length; i++) { const x = lines[i]; lines[i] = x.by + ': ' + (x.op === 'add' ? '＋' : x.op === 'del' ? '−' : '✎') + ' ' + (SEC_TXT[x.sec] || 'запись') + (x.t ? ' «' + x.t + '»' : ''); }
-        if (lines.length) say(id, '✏️ В поездке «' + (d.meta.title || 'Поездка') + '» изменили:\n' + lines.slice(0, 10).join('\n') + (lines.length > 10 ? '\nи ещё ' + (lines.length - 10) : ''));
+        if (lines.length) say(id, '✏️ В поездке «' + (d.meta.title || 'Поездка') + '» изменили:\n' + lines.slice(0, 10).join('\n') + (lines.length > 10 ? '\nи ещё ' + (lines.length - 10) : ''), 'сводка изменений (строк: ' + lines.length + ')');
       });
       st.lg = entries[entries.length - 1].at;
     }
@@ -513,3 +519,35 @@ function notifyInfo() {
   console.log('пояса сейчас: Москва ' + Utilities.formatDate(new Date(), 'Europe/Moscow', 'Z') + ', Алматы ' + Utilities.formatDate(new Date(), 'Asia/Almaty', 'Z') + ', Бангкок ' + Utilities.formatDate(new Date(), 'Asia/Bangkok', 'Z') + ', Бали ' + Utilities.formatDate(new Date(), 'Asia/Makassar', 'Z'));
   console.log('поездок с напоминаниями: ' + trips + ', участников: ' + subs + ', последняя проверка: ' + (all.tick ? new Date(Number(all.tick)).toISOString() : 'ещё не было'));
 }
+
+/* --- самопроверка напоминаний ---
+ * Проверяет всю цепочку на настоящем таймере, не трогая ничьих поездок и никому не отправляя сообщений:
+ * selfCheckStart создаёт в базе временную поездку с рейсом через 3 часа 4 минуты и подписывает на неё несуществующий чат.
+ * Через несколько минут в «Выполнениях» у запусков tick должно появиться «напоминание → Telegram: отказ 400 … chat not found»:
+ * значит, таймер вовремя собрал напоминание и передал его в Telegram. selfCheckEnd всё удаляет.
+ */
+function selfCheckStart() {
+  selfCheckEnd();
+  const id = 'TESTntf' + Utilities.getUuid().replace(/-/g, '').slice(0, 15), tz = 'Asia/Bangkok', now = Date.now();
+  const local = function (ms) { return Utilities.formatDate(new Date(ms), tz, "yyyy-MM-dd'T'HH:mm"); };
+  const dep = now + 3 * 3600000 + 4 * 60000, day = local(now).slice(0, 10);
+  const log = {}; log['L' + ('00000000000000' + (now + 1000)).slice(-14) + 'test'] = { at: now + 1000, by: 'Другой', items: [{ sec: 'places', id: 'p1', op: 'add', t: 'Тестовое место' }] };
+  const trip = {
+    meta: { title: 'Проверка напоминаний', start: day, end: dayAdd(day, 2), people: ['Тест', 'Другой'] },
+    stops: { s1: { city: 'Бангкок', country: 'Таиланд', lat: 13.7563, lng: 100.5018, from: day, to: dayAdd(day, 2) } },
+    transport: { t1: { type: 'plane', number: 'TEST 123', from: 'Бангкок, тест', to: 'Чиангмай', depart: local(dep), arrive: local(dep + 3600000), status: 'booked', who: ['Тест'], confirmation: 'ABC123' } },
+    log: log,
+  };
+  const r = UrlFetchApp.fetch(DB + '/trips/' + id + '.json', { method: 'put', contentType: 'application/json', payload: JSON.stringify(trip), muteHttpExceptions: true });
+  if (r.getResponseCode() !== 200) { console.log('не удалось создать временную поездку: ' + r.getResponseCode()); return; }
+  props().setProperty('n:' + id, JSON.stringify({ u: { '1': { on: 1, n: 'Тест', k: ['go', 'edit'], l: ['h3'] } }, lg: now, nx: 0 }));
+  props().setProperty('selfcheck', id);
+  console.log('временная поездка ' + id + ' создана. Рейс в ' + local(dep).slice(11) + ' по Бангкоку, «за 3 часа» наступит в ' + local(dep - 3 * 3600000).slice(11) + ' (' + new Date(dep - 3 * 3600000).toISOString().slice(11, 16) + ' UTC)');
+}
+function selfCheckEnd() {
+  const id = props().getProperty('selfcheck'); if (!id) return;
+  const r = UrlFetchApp.fetch(DB + '/trips/' + id + '.json', { method: 'delete', muteHttpExceptions: true });
+  props().deleteProperty('n:' + id); props().deleteProperty('selfcheck');
+  console.log('временная поездка ' + id + ' удалена: ' + (r.getResponseCode() === 200 ? 'да' : 'ответ ' + r.getResponseCode()));
+}
+
