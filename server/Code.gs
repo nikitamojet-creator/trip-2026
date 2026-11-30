@@ -18,8 +18,10 @@ const FILE_RE = /^[a-z0-9]{6,24}$/i;
 function doPost(e) {
   if (e && e.parameter && e.parameter.hook) return hookReply(e); // сообщение боту от Telegram, см. «ответы бота» ниже
   let res;
-  try { res = send(JSON.parse(e.postData.contents)); }
-  catch (err) { res = { ok: false, error: 'bad_request' }; }
+  try {
+    const req = JSON.parse(e.postData.contents);
+    res = req.a === 'nget' ? notifyGet(req) : req.a === 'nset' ? notifySet(req) : send(req);
+  } catch (err) { res = { ok: false, error: 'bad_request' }; }
   // В журнал («Выполнения» в Apps Script) пишем только итог: без имён, id и токена.
   console.log((res.ok ? 'ok' : res.error) + (res.code ? ' ' + res.code : '') + (res.log ? ' · ' + res.log : ''));
   delete res.log;
@@ -30,6 +32,8 @@ function doPost(e) {
 function doGet() {
   const token = getToken();
   const res = { ok: true, token: !!token, selftest: selfTest(), bot: null };
+  const last = Number(PropertiesService.getScriptProperties().getProperty('tick')) || 0;
+  res.tickMinAgo = last ? Math.round((Date.now() - last) / 60000) : null; // сколько минут назад сработала проверка напоминаний
   if (token) {
     try {
       const j = JSON.parse(UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/getMe', { muteHttpExceptions: true }).getContentText());
@@ -221,4 +225,291 @@ function setupHook() {
 function removeHook() {
   show('приём сообщений выключен', tg('deleteWebhook', { drop_pending_updates: 'true' }));
   show('команды убраны', tg('deleteMyCommands', {}));
+}
+
+/* ---------------- напоминания ----------------
+ * Каждый участник сам включает напоминания в приложении (экран «Напоминания»). Настройки лежат в свойствах
+ * скрипта: ключ n:<id поездки>, внутри по номеру пользователя Telegram: имя в поездке, о чём и когда напоминать.
+ * Раз в 10 минут срабатывает tick (триггер по времени): читает поездки, где кто-то подписан, и шлёт то, чему пришло время.
+ * Время в билетах местное, поэтому для каждого события берём часовой пояс его города.
+ */
+const KINDS = ['go', 'stay', 'todo', 'edit'];   // выезды; заселение и выезд из жилья; не куплено; что изменили другие
+const LEADS = ['eve', 'morn', 'h3', 'h1'];      // накануне в 20:00; утром в 08:00; за 3 часа; за час
+const MAX_TRIPS = 400, MAX_SUBS = 40;
+const GO = { plane: ['✈️', 'вылет'], train: ['🚆', 'поезд'], ferry: ['⛴️', 'паром'], bus: ['🚌', 'автобус'], transfer: ['🚐', 'трансфер'], other: ['🚕', 'выезд'] };
+const LEAD_TXT = { eve: 'Завтра', morn: 'Сегодня', h3: 'Через 3 часа', h1: 'Через час' };
+const MON = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+const SEC_TXT = { stops: 'маршрут', stays: 'жильё', transport: 'билет', places: 'место', notes: 'заметка', todo: 'дело', options: 'вариант', meta: 'поездка', expenses: 'трата' };
+
+function props() { return PropertiesService.getScriptProperties(); }
+function subsLoad(trip) { try { return JSON.parse(props().getProperty('n:' + trip)) || { u: {} }; } catch (err) { return { u: {} }; } }
+function subsSave(trip, st) { if (Object.keys(st.u).length) props().setProperty('n:' + trip, JSON.stringify(st)); else props().deleteProperty('n:' + trip); }
+
+// Кто прислал запрос: номер пользователя из подписанных данных Telegram.
+function whoIs(req) {
+  const token = getToken();
+  if (!token) return { error: 'no_token' };
+  if (!req || !TRIP_RE.test(req.t || '')) return { error: 'bad_request' };
+  const f = verify(req.initData, token);
+  if (!f || Math.abs(Date.now() / 1000 - Number(f.auth_date)) > MAX_AGE) return { error: 'auth' };
+  let u; try { u = JSON.parse(f.user); } catch (err) { u = null; }
+  return u && u.id ? { id: String(u.id) } : { error: 'auth' };
+}
+
+// Данные поездки, нужные для напоминаний (без файлов и прочего).
+function tripData(trip) {
+  const secs = ['meta', 'stops', 'transport', 'stays'];
+  const rs = UrlFetchApp.fetchAll(secs.map(function (x) { return { url: DB + '/trips/' + trip + '/' + x + '.json', muteHttpExceptions: true }; }));
+  const d = {};
+  secs.forEach(function (x, i) { d[x] = rs[i].getResponseCode() === 200 ? JSON.parse(rs[i].getContentText()) : null; });
+  ['stops', 'transport', 'stays'].forEach(function (x) { d[x] = d[x] || {}; });
+  return d;
+}
+
+/* --- часовые пояса --- */
+function cityOf(s) { return String(s || '').split(',')[0].replace(/\(.*?\)/g, '').trim(); }
+function norm(s) { return cityOf(s).toLowerCase(); }
+function getJson(url) { try { const r = UrlFetchApp.fetch(url, { muteHttpExceptions: true }); return r.getResponseCode() === 200 ? JSON.parse(r.getContentText()) : null; } catch (err) { return null; } }
+function tzByCoord(lat, lng) {
+  const j = getJson('https://api.open-meteo.com/v1/forecast?latitude=' + (+lat).toFixed(3) + '&longitude=' + (+lng).toFixed(3) + '&timezone=auto&forecast_days=1&daily=sunrise');
+  return j && j.timezone ? j.timezone : '';
+}
+// По названию ищем осторожно: «Бали» есть и в Индии. Если страна известна, берём только совпадение по стране.
+function tzByName(city, country) {
+  const j = getJson('https://geocoding-api.open-meteo.com/v1/search?count=10&language=ru&name=' + encodeURIComponent(cityOf(city)));
+  let rs = j && j.results ? j.results.filter(function (x) { return x.timezone; }) : [];
+  if (country) rs = rs.filter(function (x) { return String(x.country || '').toLowerCase() === String(country).trim().toLowerCase(); });
+  rs.sort(function (a, b) { return (b.population || 0) - (a.population || 0); });
+  return rs.length ? rs[0].timezone : '';
+}
+// Возвращает функцию «пояс места на дату». Найденные пояса запоминаются в свойстве tz, чтобы не спрашивать каждый раз.
+function zones(d) {
+  let cache; try { cache = JSON.parse(props().getProperty('tz')) || {}; } catch (err) { cache = {}; }
+  let dirty = false;
+  const memo = function (key, find) { if (!cache[key]) { const v = find(); if (v) { cache[key] = v; dirty = true; } } return cache[key] || ''; };
+  const byCoord = function (lat, lng) { return memo('c:' + (+lat).toFixed(2) + ',' + (+lng).toFixed(2), function () { return tzByCoord(lat, lng); }); };
+  const byName = function (city, country) { return memo('n:' + String(country || '').trim().toLowerCase() + '|' + norm(city), function () { return tzByName(city, country); }); };
+  const stops = Object.keys(d.stops).map(function (k) { return d.stops[k]; }).filter(function (x) { return x && x.city; })
+    .sort(function (a, b) { return String(a.from || '').localeCompare(String(b.from || '')); });
+  // остановка: свои координаты → такая же остановка с координатами → название и страна → ближайшая по маршруту в той же стране → просто ближайшая
+  const tz = stops.map(function (x) { return x.lat != null && x.lng != null ? byCoord(x.lat, x.lng) : ''; });
+  stops.forEach(function (x, i) { if (!tz[i]) { const j = stops.findIndex(function (y, k) { return tz[k] && norm(y.city) === norm(x.city); }); if (j >= 0) tz[i] = tz[j]; } });
+  stops.forEach(function (x, i) { if (!tz[i] && x.country) tz[i] = byName(x.city, x.country); });
+  const near = function (i, same) {
+    for (let k = 1; k < stops.length; k++) for (const j of [i - k, i + k])
+      if (stops[j] && tz[j] && (!same || String(stops[j].country || '').toLowerCase() === String(stops[i].country || '').toLowerCase())) return tz[j];
+    return '';
+  };
+  stops.forEach(function (x, i) { if (!tz[i]) tz[i] = near(i, true) || near(i, false); });
+  const on = function (date) { return stops.findIndex(function (x, k) { return tz[k] && date && String(x.from) <= date && date <= String(x.to); }); };
+  return {
+    of: function (place, date) {
+      const c = norm(place);
+      let i = stops.findIndex(function (x, k) { return tz[k] && norm(x.city) === c && date && String(x.from) <= date && date <= String(x.to); });
+      if (i < 0) i = stops.findIndex(function (x, k) { return tz[k] && norm(x.city) === c; });
+      if (i >= 0) return tz[i];
+      const t = c ? byName(place, '') : '';       // город вне маршрута, например откуда вылетаем из дома
+      if (t) return t;
+      i = on(date);
+      return i >= 0 ? tz[i] : (tz.filter(Boolean)[0] || 'Europe/Moscow');
+    },
+    flush: function () { if (dirty) { props().setProperty('tz', JSON.stringify(cache)); dirty = false; } },
+  };
+}
+function tzOffsetMin(tz, ms) { const z = Utilities.formatDate(new Date(ms), tz, 'Z'); return (z.charAt(0) === '-' ? -1 : 1) * (Number(z.slice(1, 3)) * 60 + Number(z.slice(3, 5))); }
+// Местное время 'ГГГГ-ММ-ДДTЧЧ:ММ' в поясе tz → момент времени (мс).
+function localToUtc(s, tz) {
+  const m = /^(\d{4})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d))?/.exec(String(s)); if (!m) return NaN;
+  const g = Date.UTC(+m[1], m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0));
+  const t = g - tzOffsetMin(tz, g) * 60000;
+  return g - tzOffsetMin(tz, t) * 60000;
+}
+function dayAdd(d, n) { const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(d); return new Date(Date.UTC(+m[1], m[2] - 1, +m[3] + n)).toISOString().slice(0, 10); }
+function dayTxt(d) { const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(d); return m ? Number(m[3]) + ' ' + MON[m[2] - 1] : ''; }
+function whenTxt(ms, tz) { const p = Utilities.formatDate(new Date(ms), tz, 'd|M|HH:mm').split('|'); return p[0] + ' ' + MON[p[1] - 1] + ', ' + p[2]; }
+
+/* --- что и когда напомнить одному участнику --- */
+function remindersFor(d, sub, zone) {
+  const out = [], seen = {}, k = sub.k || [], l = sub.l || [];
+  const mine = function (x) { return !sub.n || !x.who || !x.who.length || x.who.indexOf(sub.n) >= 0; };
+  const add = function (key, at, tz, text, rank) { if (!isNaN(at) && !seen[key]) { seen[key] = 1; out.push({ at: at, tz: tz, text: text, rank: rank }); } };
+  Object.keys(d.transport).forEach(function (id) {
+    const t = d.transport[id]; if (!t || !t.depart || !mine(t)) return;
+    const date = String(t.depart).slice(0, 10), time = String(t.depart).length > 10 ? String(t.depart).slice(11, 16) : '';
+    if (!/^\d{4}-\d\d-\d\d$/.test(date)) return;
+    const tz = zone.of(t.from, date), g = GO[t.type] || GO.other, route = (t.from || '?') + ' → ' + (t.to || '?');
+    const same = date + '|' + norm(t.from) + '|' + norm(t.to) + '|' + time;   // один и тот же рейс могли записать дважды
+    if (t.status === 'todo') {
+      if (k.indexOf('todo') < 0) return;
+      [[7, 'Через неделю'], [2, 'Послезавтра']].forEach(function (p) {
+        add('todo|' + same + '|' + p[0], localToUtc(dayAdd(date, -p[0]) + 'T10:00', tz), tz,
+          '🔎 ' + p[1] + ' ' + g[1] + ': ' + cityOf(t.from) + ' → ' + cityOf(t.to) + ' (' + dayTxt(date) + '). Билет ещё не куплен.', 4);
+      });
+      return;
+    }
+    if (k.indexOf('go') < 0) return;
+    const code = (t.pnrs && sub.n && t.pnrs[sub.n]) || t.confirmation;
+    const dep = time ? localToUtc(date + 'T' + time, tz) : NaN;
+    const arr = t.arrive && String(t.arrive).length > 10 ? String(t.arrive).slice(11, 16) : '';
+    l.forEach(function (lead) {
+      let at;
+      if (lead === 'eve') at = localToUtc(dayAdd(date, -1) + 'T20:00', tz);
+      else if (lead === 'morn') { if (time && time < '09:00') return; at = localToUtc(date + 'T08:00', tz); } // ранний выезд: утреннее пришло бы слишком поздно
+      else { if (!time) return; at = dep - (lead === 'h3' ? 3 : 1) * 3600000; }
+      const lines = [g[0] + ' ' + LEAD_TXT[lead] + ' ' + g[1] + (t.number ? ' ' + t.number : '') + (time ? ' в ' + time : ''), route];
+      if (arr) lines.push('Прибытие в ' + arr);
+      if (code) lines.push('Бронь: ' + code);
+      add('go|' + same + '|' + lead, at, tz, lines.join('\n'), 2);
+    });
+  });
+  Object.keys(d.stays).forEach(function (id) {
+    const x = d.stays[id]; if (!x || !/^\d{4}-\d\d-\d\d$/.test(String(x.checkin || ''))) return;
+    if (!mine(x.who && x.who.length ? x : { who: stopWho(d, x.city, x.checkin) })) return;
+    const tz = zone.of(x.city, x.checkin), name = x.name || 'жильё', where = x.city ? ', ' + x.city : '';
+    if (x.status === 'todo') {
+      if (k.indexOf('todo') < 0) return;
+      [[7, 'Через неделю'], [2, 'Послезавтра']].forEach(function (p) {
+        add('todo|s|' + id + '|' + p[0], localToUtc(dayAdd(x.checkin, -p[0]) + 'T10:00', tz), tz,
+          '🔎 ' + p[1] + ' заселение' + (x.city ? ': ' + x.city : '') + ' (' + dayTxt(x.checkin) + '). Жильё ещё не забронировано.', 4);
+      });
+      return;
+    }
+    if (k.indexOf('stay') < 0) return;
+    const more = (x.address ? '\nАдрес: ' + x.address : '') + (x.confirmation ? '\nБронь: ' + x.confirmation : '');
+    const outDay = /^\d{4}-\d\d-\d\d$/.test(String(x.checkout || '')) ? x.checkout : '';
+    if (l.indexOf('eve') >= 0) {
+      add('in|' + id + '|eve', localToUtc(dayAdd(x.checkin, -1) + 'T20:00', tz), tz, '🏨 Завтра заселение: ' + name + where + more, 3);
+      if (outDay) add('out|' + id + '|eve', localToUtc(dayAdd(outDay, -1) + 'T20:00', tz), tz, '🧳 Завтра выезд из жилья: ' + name + where, 1);
+    }
+    if (l.indexOf('morn') >= 0) {
+      add('in|' + id + '|morn', localToUtc(x.checkin + 'T08:00', tz), tz, '🏨 Сегодня заселение: ' + name + where + more, 3);
+      if (outDay) add('out|' + id + '|morn', localToUtc(outDay + 'T08:00', tz), tz, '🧳 Сегодня выезд из жилья: ' + name + where, 1);
+    }
+  });
+  out.sort(function (a, b) { return a.at - b.at || a.rank - b.rank; });
+  return out;
+}
+// Кто по маршруту в этом городе на эту дату (у жилья участники часто не отмечены).
+function stopWho(d, city, date) {
+  const c = norm(city), ss = Object.keys(d.stops).map(function (k) { return d.stops[k]; }).filter(function (x) { return x && norm(x.city) === c; });
+  const hit = ss.filter(function (x) { return String(x.from) <= date && date <= String(x.to); })[0] || ss[0];
+  return hit && hit.who && hit.who.length ? hit.who : null;
+}
+function nextList(list, now, n) {
+  return list.filter(function (r) { return r.at > now; }).slice(0, n).map(function (r) { return { when: whenTxt(r.at, r.tz), text: r.text.split('\n')[0] }; });
+}
+function pushMsg(chat, trip, text) {
+  return tg('sendMessage', { chat_id: chat, text: text.slice(0, 3900),
+    reply_markup: JSON.stringify({ inline_keyboard: [[{ text: '🧭 Открыть поездку', web_app: { url: SITE + '?t=' + trip } }]] }) });
+}
+function cleanSub(x) {
+  x = x || {};
+  return { on: 1, n: String(x.n || '').slice(0, 40), k: KINDS.filter(function (v) { return (x.k || []).indexOf(v) >= 0; }), l: LEADS.filter(function (v) { return (x.l || []).indexOf(v) >= 0; }) };
+}
+
+/* --- запросы из приложения --- */
+function notifyGet(req) {
+  const w = whoIs(req); if (w.error) return { ok: false, error: w.error };
+  const sub = subsLoad(req.t).u[w.id];
+  if (!sub) return { ok: true, s: null, next: [] };
+  let next = [];
+  try { const d = tripData(req.t), z = zones(d); next = nextList(remindersFor(d, sub, z), Date.now(), 4); z.flush(); } catch (err) { /* настройки отдаём и без списка */ }
+  return { ok: true, s: { on: 1, n: sub.n, k: sub.k, l: sub.l, blocked: sub.b ? 1 : 0 }, next: next };
+}
+function notifySet(req) {
+  const w = whoIs(req); if (w.error) return { ok: false, error: w.error };
+  const st = subsLoad(req.t), had = st.u[w.id];
+  if (!req.s || !req.s.on) {                       // выключить
+    if (had) { delete st.u[w.id]; subsSave(req.t, st); }
+    return { ok: true, s: null, next: [] };
+  }
+  const sub = cleanSub(req.s);
+  let d; try { d = tripData(req.t); } catch (err) { return { ok: false, error: 'db' }; }
+  if (!d.meta) return { ok: false, error: 'not_found' };
+  if (!had) {
+    if (Object.keys(st.u).length >= MAX_SUBS) return { ok: false, error: 'full' };
+    if (!Object.keys(st.u).length && Object.keys(props().getProperties()).filter(function (key) { return key.slice(0, 2) === 'n:'; }).length >= MAX_TRIPS) return { ok: false, error: 'full' };
+  }
+  const z = zones(d), next = nextList(remindersFor(d, sub, z), Date.now(), 4); z.flush();
+  if (!had || had.b) {                             // первое включение: сообщение заодно проверяет, что бот может писать
+    const first = next[0] ? '\n\nБлижайшее: ' + next[0].when + '\n' + next[0].text : '\n\nПока напоминать не о чем: появятся билеты и жильё, и я напишу.';
+    const j = pushMsg(w.id, req.t, '🔔 Напоминания включены: «' + (d.meta.title || 'Поездка') + '».' + first);
+    if (!j.ok) return { ok: false, error: j.error_code === 403 ? 'write' : 'telegram' };
+  }
+  st.u[w.id] = sub;
+  if (st.lg == null) st.lg = Date.now();           // изменения считаем с этого момента, а не за всю историю
+  st.nx = 0;                                       // пересчитать при ближайшей проверке
+  subsSave(req.t, st);
+  return { ok: true, s: { on: 1, n: sub.n, k: sub.k, l: sub.l, blocked: 0 }, next: next };
+}
+
+/* --- проверка по расписанию --- */
+function tick() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) return;
+  try {
+    const all = props().getProperties(), now = Date.now();
+    props().setProperty('tick', String(now));
+    Object.keys(all).forEach(function (key) {
+      if (key.slice(0, 2) !== 'n:') return;
+      let st; try { st = JSON.parse(all[key]); } catch (err) { return; }
+      if (!st || !st.u || (st.nx && now < st.nx)) return;
+      try { tickTrip(key.slice(2), st, now); } catch (err) { /* одна поездка не должна мешать остальным */ }
+    });
+  } finally { lock.releaseLock(); }
+}
+function tickTrip(trip, st, now) {
+  const d = tripData(trip);
+  if (!d.meta) { st.miss = (st.miss || 0) + 1; if (st.miss > 20) st.u = {}; st.nx = now + 6 * 3600000; subsSave(trip, st); return; } // поездку удалили
+  st.miss = 0;
+  const z = zones(d), from = Math.max(st.last || now - 600000, now - 3 * 3600000);   // после простоя старое не досылаем
+  let nextDue = Infinity, wantEdits = false;
+  const ids = Object.keys(st.u).filter(function (id) { return st.u[id] && !st.u[id].b; });
+  const say = function (id, text) { const j = pushMsg(id, trip, text); if (!j.ok && j.error_code === 403) st.u[id].b = 1; }; // бота остановили: больше не пишем
+  ids.forEach(function (id) {
+    const sub = st.u[id], list = remindersFor(d, sub, z);
+    const due = list.filter(function (r) { return r.at > from && r.at <= now; });
+    const fut = list.filter(function (r) { return r.at > now; });
+    if (fut.length) nextDue = Math.min(nextDue, fut[0].at);
+    if ((sub.k || []).indexOf('edit') >= 0) wantEdits = true;
+    if (due.length) say(id, due.map(function (r) { return r.text; }).join('\n\n'));
+  });
+  z.flush();
+  if (wantEdits) {
+    if (st.lg == null) st.lg = now;
+    const since = st.lg, startKey = 'L' + ('00000000000000' + (since + 1)).slice(-14);
+    const log = getJson(DB + '/trips/' + trip + '/log.json?orderBy=%22%24key%22&startAt=%22' + startKey + '%22') || {};
+    const entries = Object.keys(log).sort().map(function (key) { return log[key]; }).filter(function (e) { return e && e.at > since && e.items; });
+    if (entries.length) {
+      ids.forEach(function (id) {
+        const sub = st.u[id]; if ((sub.k || []).indexOf('edit') < 0 || sub.b) return;
+        const seen = {}, lines = [];
+        entries.forEach(function (e) {
+          if (sub.n && e.by === sub.n) return;      // свои правки не пересказываем
+          e.items.forEach(function (it) {
+            const key = (e.by || '') + '|' + it.sec + '|' + it.id;   // одну запись правили несколько раз: строка одна
+            if (seen[key]) { if (it.op === 'del') seen[key].op = 'del'; return; }
+            lines.push(seen[key] = { by: e.by || 'Кто-то', op: it.op, sec: it.sec, t: it.t });
+          });
+        });
+        for (let i = 0; i < lines.length; i++) { const x = lines[i]; lines[i] = x.by + ': ' + (x.op === 'add' ? '＋' : x.op === 'del' ? '−' : '✎') + ' ' + (SEC_TXT[x.sec] || 'запись') + (x.t ? ' «' + x.t + '»' : ''); }
+        if (lines.length) say(id, '✏️ В поездке «' + (d.meta.title || 'Поездка') + '» изменили:\n' + lines.slice(0, 10).join('\n') + (lines.length > 10 ? '\nи ещё ' + (lines.length - 10) : ''));
+      });
+      st.lg = entries[entries.length - 1].at;
+    }
+  }
+  st.last = now;
+  // когда заглянуть снова: к ближайшему напоминанию, но не реже раза в полчаса во время подготовки и поездки (данные могли поменять)
+  const start = d.meta.start ? localToUtc(d.meta.start + 'T00:00', 'UTC') : now, end = d.meta.end ? localToUtc(d.meta.end + 'T00:00', 'UTC') : now;
+  const busy = wantEdits || (now > start - 30 * 86400000 && now < end + 2 * 86400000);
+  st.nx = Math.min(nextDue, now + (busy ? 30 * 60000 : 6 * 3600000));
+  subsSave(trip, st);
+}
+
+// Сколько поездок и участников подписано и когда была последняя проверка. Запускается вручную в редакторе.
+function notifyInfo() {
+  const all = props().getProperties(); let trips = 0, subs = 0;
+  Object.keys(all).forEach(function (key) { if (key.slice(0, 2) === 'n:') { trips++; try { subs += Object.keys(JSON.parse(all[key]).u).length; } catch (err) {} } });
+  console.log('пояса сейчас: Москва ' + Utilities.formatDate(new Date(), 'Europe/Moscow', 'Z') + ', Алматы ' + Utilities.formatDate(new Date(), 'Asia/Almaty', 'Z') + ', Бангкок ' + Utilities.formatDate(new Date(), 'Asia/Bangkok', 'Z') + ', Бали ' + Utilities.formatDate(new Date(), 'Asia/Makassar', 'Z'));
+  console.log('поездок с напоминаниями: ' + trips + ', участников: ' + subs + ', последняя проверка: ' + (all.tick ? new Date(Number(all.tick)).toISOString() : 'ещё не было'));
 }
