@@ -239,7 +239,7 @@ const MAX_TRIPS = 400, MAX_SUBS = 40;
 const GO = { plane: ['✈️', 'вылет'], train: ['🚆', 'поезд'], ferry: ['⛴️', 'паром'], bus: ['🚌', 'автобус'], transfer: ['🚐', 'трансфер'], other: ['🚕', 'выезд'] };
 const LEAD_TXT = { eve: 'Завтра', morn: 'Сегодня', h3: 'Через 3 часа', h1: 'Через час' };
 const MON = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
-const SEC_TXT = { stops: 'маршрут', stays: 'жильё', transport: 'билет', places: 'место', notes: 'заметка', todo: 'дело', options: 'вариант', meta: 'поездка', expenses: 'трата' };
+const SEC_TXT = { stops: 'маршрут', stays: 'жильё', transport: 'билет', places: 'место', notes: 'заметка', todo: 'дело', options: 'вариант', meta: 'поездка', expenses: 'трата', plans: 'план дня' };
 
 function props() { return PropertiesService.getScriptProperties(); }
 function subsLoad(trip) { try { return JSON.parse(props().getProperty('n:' + trip)) || { u: {} }; } catch (err) { return { u: {} }; } }
