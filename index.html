@@ -306,6 +306,20 @@ details.adv>summary::-webkit-details-marker{display:none}
 .flist{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}
 .flist label{display:flex;align-items:center;gap:8px;background:var(--bg2);border-radius:12px;padding:8px 10px;color:var(--text);font-size:14px}
 .flist input{width:auto}
+/* планы дня: занятия, заметки и ссылки прямо в разделе «По дням» */
+.dadd{flex:none;width:34px;height:34px;border:0;border-radius:50%;background:var(--soft);color:var(--link);font-size:21px;line-height:1;padding:0}
+.dadd:active{transform:scale(.92)}
+.ev.pl{align-items:flex-start}
+.ev.pl .t{padding-top:2px}
+.ev.pl .grow>div.pt{white-space:pre-line;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;line-height:1.35}
+.ev.pl .chip{margin-top:5px;max-width:100%;overflow:hidden;text-overflow:ellipsis;display:inline-block;vertical-align:top}
+.pkinds{gap:8px;margin:2px 0 12px}.pkinds .chip{padding:9px 13px;font-size:14px}
+.pfields{display:flex;flex-direction:column}
+#planForm textarea{min-height:88px}
+#planForm[data-kind="link"] .p-link{order:-1}
+#planForm[data-kind="link"] textarea{min-height:56px}
+#planForm:not([data-kind="do"]) .p-time{display:none}
+#planForm:not([data-kind="do"]) .two{grid-template-columns:minmax(0,1fr)}
 /* напоминания от бота */
 .me-btn.bell{position:relative}
 .me-btn.bell.on::after{content:"";position:absolute;right:5px;top:4px;width:9px;height:9px;border-radius:50%;background:#3ddc84;box-shadow:0 0 0 2px rgba(255,255,255,.85)}
@@ -745,12 +759,12 @@ async function putMeta(meta) {
   if (mode === 'fb') return fbWrite('meta', clean(meta));
   data.meta = meta; saveCache(); render();
 }
-const SECS = ['meta','stops','stays','transport','places','notes','todo','options','expenses'];
+const SECS = ['meta','stops','stays','transport','places','notes','todo','options','expenses','plans'];
 
 /* ---------------- журнал изменений ----------------
    Все записи одного действия (например, «Сохранить» в редакторе маршрута) собираются в одну запись журнала.
    В записи хранится прежнее состояние каждой изменённой вещи, поэтому её можно вернуть как было. */
-const SEC_L = { stops: 'Город', stays: 'Жильё', transport: 'Билет', places: 'Место', notes: 'Заметка', todo: 'Дело', options: 'Вариант', meta: 'Поездка', expenses: 'Расходы' };
+const SEC_L = { stops: 'Город', stays: 'Жильё', transport: 'Билет', places: 'Место', notes: 'Заметка', todo: 'Дело', options: 'Вариант', meta: 'Поездка', expenses: 'Расходы', plans: 'План дня' };
 const FL = { city: 'город', country: 'страна', from: 'приезд', to: 'отъезд', who: 'кто', checkin: 'заезд', checkout: 'выезд', status: 'статус', name: 'название',
   link: 'ссылка', address: 'адрес', confirmation: 'бронь', price: 'цена', paid: 'оплачено', phone: 'телефон', notes: 'заметки', type: 'тип', depart: 'отправление',
   arrive: 'прибытие', number: 'рейс', carrier: 'перевозчик', seats: 'места', pnrs: 'коды брони', files: 'файлы', lat: 'координаты', mapUrl: 'карта', text: 'текст',
@@ -766,6 +780,7 @@ const itemTitle = (sec, x) => { if (!x) return '';
   if (sec === 'options') return host(x.url);
   if (sec === 'meta') return x.title || 'Поездка';
   if (sec === 'expenses') return expTitle(x);
+  if (sec === 'plans') return String(x.text || (x.link ? host(x.link) : '')).slice(0, 50);
   return String(x.text || '').slice(0, 50); };
 const sameV = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 function logItem(sec, id, prev, next) {
@@ -1582,6 +1597,7 @@ const lgAgo = t => { const m = Math.round((Date.now() - t) / 6e4); if (m < 1) re
   return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const dayLabel = t => { const k = key(new Date(t)), td = todayKey(); return k === td ? 'Сегодня' : k === addDays(td, -1) ? 'Вчера' : fmtDW(k); };
 function fmtV(k, v, sec) {
+  if (sec === 'plans' && k === 'kind' && v) return (PKIND[v] || PKIND.do)[1].toLowerCase();
   if (sec === 'expenses') { if (k === 'split') return (SPLITS.find(x => x[0] === v) || SPLITS[0])[1].toLowerCase(); if (v != null) {
     if (k === 'cat') return (ECATS[v] || ECATS.other)[1].toLowerCase(); if (k === 'kind') return (EKIND[v] || EKIND.exp)[1].toLowerCase();
     if (k === 'parts') return Object.values(v).join(' : '); if (k === 'amount' || k === 'rate') return String(v).replace('.', ','); } }
@@ -1775,10 +1791,11 @@ function renderDays() {
   mergeLegs(list('transport').filter(visible)).forEach(t => add(t.depart?.slice(0,10), { o:1, time: fmtT(t.depart), sec:'transport', it:t }));
   list('stays').filter(visible).forEach(s => { add(s.checkout, { o:0, sec:'stays', it:s, kind:'out' }); add(s.checkin, { o:3, sec:'stays', it:s, kind:'in' }); });
   list('places').forEach(p => add(p.day, { o:2, time: p.time || '', sec:'places', it:p }));
+  list('plans').forEach(p => add(p.day, { o:2, time: p.time || '', sec:'plans', it:p }));
   const stops = stopsSorted(), stays = list('stays').filter(visible), trs = list('transport').filter(visible);
   let first = start, last = end || start;
   Object.keys(evs).forEach(k => { if (k < first) first = k; if (k > last) last = k; });
-  const t = todayKey(); let h = '';
+  const t = todayKey(); let h = ls.get('trip-planhint') || list('plans').length ? '' : `<div class="shint" style="padding:0 6px 8px">Нажми ＋ у дня, чтобы добавить занятие, заметку или ссылку</div>`;
   for (let d = first, i = 0; d <= last && i < 150; d = addDays(d, 1), i++) {
     const dst = stops.filter(s => s.from && s.from <= d && (!s.to || d <= s.to) && (!mineOnly() || stopPpl(s).includes(me)));
     const stop = dst[dst.length - 1];
@@ -1790,7 +1807,7 @@ function renderDays() {
     const dd = toD(d), sc = stop ? cityColor(stop.city) : 'var(--hint)';
     h += `<div class="day ${d === t ? 'today' : ''} ${d < t ? 'past' : ''}" id="day-${d}">
       <div class="day-h"><div class="dnum"><b>${dd.getDate()}</b><span>${MON[dd.getMonth()]} ${WD[dd.getDay()]}</span></div>
-      <div class="day-city">${split ? `<span class="dpar">${par.map(s => `<span><span style="color:${cityColor(s.city)}">●</span> ${esc(s.city)} ${avs(stopPpl(s), 4)}</span>`).join('')}</span>` : (stop ? `<span style="color:${sc}">●</span> ${esc(stop.city)}${dst.filter(x => x !== stop && x.from === x.to).map(x => ` <span class="muted">· ☀ ${esc(x.city)}</span>`).join('')}` : '')} <span class="muted">· день ${daysBetween(start, d) + 1}</span></div></div>`;
+      <div class="day-city">${split ? `<span class="dpar">${par.map(s => `<span><span style="color:${cityColor(s.city)}">●</span> ${esc(s.city)} ${avs(stopPpl(s), 4)}</span>`).join('')}</span>` : (stop ? `<span style="color:${sc}">●</span> ${esc(stop.city)}${dst.filter(x => x !== stop && x.from === x.to).map(x => ` <span class="muted">· ☀ ${esc(x.city)}</span>`).join('')}` : '')} <span class="muted">· день ${daysBetween(start, d) + 1}</span></div><button class="dadd" data-dayadd="${d}" aria-label="Добавить в этот день">＋</button></div>`;
     for (const e of lst) h += evRow(e);
     if (d < last && split) {
       par.forEach(s => { const ns = stays.find(x => stayInStop(x, s) && x.checkin && x.checkout && x.checkin <= d && d < x.checkout);
@@ -1807,6 +1824,8 @@ function renderDays() {
 }
 function evRow(e) {
   const it = e.it; let ic, title, sub = '';
+  if (e.sec === 'plans') return `<div class="ev pl" data-plan="${it.id}"><div class="t">${esc(e.time || '')}</div><div class="ic">${(PKIND[it.kind] || PKIND.do)[0]}</div>
+    <div class="grow"><div class="pt">${esc(it.text || (it.link ? host(it.link) : ''))}</div>${it.link && it.text ? `<a class="chip link ext" href="${esc(it.link)}" target="_blank" rel="noopener">🔗 ${esc(host(it.link))}</a>` : ''}</div>${it.link && !it.text ? `<a class="chip link ext" href="${esc(it.link)}" target="_blank" rel="noopener" style="margin-top:0">открыть</a>` : ''}</div>`;
   if (e.sec === 'transport') {
     ic = (TYPES[it.type] || TYPES.other)[0];
     title = `${esc(cityOfPt(it.from))} → ${esc(cityOfPt(it.to))}`;
@@ -2568,6 +2587,68 @@ function openForm(sec, id, preset = {}) {
     put(sec, id || uid(), out); haptic('medium'); closeSheet(); toast('Сохранено');
   };
 }
+/* --- планы дня ---
+   Лёгкие записи к конкретному дню: занятие (можно со временем), заметка или ссылка. Лежат в plans/<id>:
+   { day, kind: 'do' | 'note' | 'link', text, time, link }. Места с указанным днём показываются в «По дням» как раньше. */
+const PKIND = { do: ['🎯', 'Занятие', 'Что делаем?'], note: ['📝', 'Заметка', 'Что запомнить на этот день?'], link: ['🔗', 'Ссылка', 'Что по ссылке? (необязательно)'] };
+const dayStop = d => stopsSorted().filter(x => x.from && x.from <= d && (!x.to || d <= x.to)).pop();
+function openPlan(id, day) {
+  if (id && !data.plans?.[id]) return toast('Запись уже удалена');
+  const it = id ? { ...data.plans[id] } : { day, kind: 'do' }, kind = PKIND[it.kind] ? it.kind : 'do', stop = dayStop(it.day);
+  // свои сохранённые места этого города, которым ещё не назначен день: их можно поставить на день одним нажатием
+  const sug = id || !stop ? [] : list('places').filter(p => !p.day && !p.done && p.city === stop.city).slice(0, 8);
+  const meta = it.updatedAt ? `<div class="muted" style="margin-top:12px;text-align:center" data-log>🕘 Изменено ${new Date(it.updatedAt).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${it.updatedBy ? ' · ' + esc(it.updatedBy) : ''}</div>` : '';
+  openSheet(`<form id="planForm" data-kind="${kind}" data-pid="${id || ''}"><h2>${id ? 'План дня' : 'Добавить в день'}</h2>
+    <div class="muted" style="margin:-6px 0 12px">${esc(fmtDW(it.day))}${stop ? ' · ' + esc(stop.city) : ''}</div>
+    <div class="chips pkinds">${Object.entries(PKIND).map(([k, v]) => `<button type="button" class="chip ${k === kind ? 'on' : ''}" data-pkind="${k}">${v[0]} ${v[1]}</button>`).join('')}</div>
+    <div class="pfields"><textarea name="text" placeholder="${PKIND[kind][2]}">${esc(it.text || '')}</textarea>
+      <label class="f p-link" style="margin-top:10px"><span>Ссылка${kind === 'link' ? '' : ' (необязательно)'}</span><input name="link" inputmode="url" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="https://…" value="${esc(it.link || '')}"></label></div>
+    <div class="two"><label class="f p-time"><span>Время (если есть)</span><input type="time" name="time" value="${esc(it.time || '')}"></label>
+      <label class="f"><span>День</span><input type="date" name="day" value="${esc(it.day || '')}"></label></div>
+    ${sug.length ? `<div class="h2" style="margin-top:8px">Или из сохранённых мест</div><div class="chips">${sug.map(p => `<button type="button" class="chip" data-pplace="${p.id}">${(CATS[p.cat] || CATS.other)[0]} ${esc(p.name)}</button>`).join('')}</div>` : ''}
+    <div class="actions">${id ? '<button type="button" class="btn del" data-pdel>Удалить</button>' : ''}<button type="button" class="btn" data-pcancel>Отмена</button><button class="btn pri">${id ? 'Сохранить' : 'Добавить'}</button></div>${meta}</form>`);
+  const form = $('#planForm');
+  form.onsubmit = e => { e.preventDefault(); planSave(form, id, it); };
+  if (!id) setTimeout(() => form.elements.text?.focus(), 350);
+}
+function planSave(form, id, it) {
+  let kind = form.dataset.kind, text = form.elements.text.value.trim(), link = form.elements.link.value.trim();
+  const day = form.elements.day.value, time = kind === 'do' ? form.elements.time.value : '';
+  if (!day) return toast('Укажи день');
+  const m = text.match(/https?:\/\/\S+/i);
+  if (!link && m) { link = m[0]; text = text.replace(m[0], '').replace(/[ \t]+/g, ' ').trim(); }   // ссылку, вставленную в текст, выносим в своё поле
+  if (link && !/^https?:\/\//i.test(link)) link = 'https://' + link;
+  if (link) { try { if (!new URL(link).hostname.includes('.')) throw 0; } catch { return toast('Ссылка выглядит неправильно'); } }
+  if (kind === 'link' && !link) return toast('Вставь ссылку');
+  if (!text && !link) return toast(kind === 'note' ? 'Напиши заметку' : 'Напиши, что делаем');
+  if (!text) kind = 'link';
+  const out = { ...it, kind, text, link, time, day };
+  if (!id) out.createdAt = Date.now();
+  put('plans', id || uid(), out); ls.set('trip-planhint', '1');
+  haptic('medium'); closeSheet(); toast(id ? 'Сохранено' : 'Добавлено');
+}
+function planClick(e, T) {
+  let b;
+  if ((b = T.closest('[data-dayadd]'))) { openPlan(null, b.dataset.dayadd); return true; }
+  if ((b = T.closest('[data-plan]'))) { if (T.closest('a')) return false; openPlan(b.dataset.plan); return true; }
+  const form = T.closest('#planForm'); if (!form) return false;
+  if ((b = T.closest('[data-pkind]'))) {
+    const k = b.dataset.pkind; form.dataset.kind = k;
+    form.querySelectorAll('[data-pkind]').forEach(x => x.classList.toggle('on', x === b));
+    form.elements.text.placeholder = PKIND[k][2];
+    form.querySelector('.p-link span').textContent = 'Ссылка' + (k === 'link' ? '' : ' (необязательно)');
+    sheetDirty = true; haptic(); return true;
+  }
+  if ((b = T.closest('[data-pplace]'))) {
+    const p = data.places?.[b.dataset.pplace], day = form.elements.day.value; if (!p || !day) return true;
+    put('places', b.dataset.pplace, { ...p, day }); ls.set('trip-planhint', '1'); haptic('medium'); closeSheet(); toast('Добавлено в день: ' + p.name); return true;
+  }
+  if (T.closest('[data-pcancel]')) { closeSheet(); return true; }
+  if (T.closest('[data-pdel]')) { const id = form.dataset.pid;
+    if (id) confirmBox('Удалить запись?', ok => { if (ok) { del('plans', id); closeSheet(); toast('Удалено. Вернуть можно в «🕘 Истории»'); } });
+    return true; }
+  return false;
+}
 /* --- напоминания от бота ---
    Каждый участник настраивает их себе сам. Настройки хранит сервер (server/Code.gs) по номеру пользователя Telegram,
    поэтому включить их можно только из Telegram. Здесь лежит копия последнего ответа, чтобы экран открывался сразу. */
@@ -2976,6 +3057,7 @@ document.addEventListener('click', e => {
   if (T.closest('[data-openme]')) { e.preventDefault(); closeSheet(); setTimeout(() => openMe(false), 250); return; }
   if (moneyClick(e, T)) return;
   if (notifyClick(e, T)) return;
+  if (planClick(e, T)) return;
   const a = T.closest('a.ext');
   if (a) { e.stopPropagation(); if (inTG) { e.preventDefault(); const u = a.href; /^https:\/\/t\.me\//.test(u) ? tg.openTelegramLink(u) : tg.openLink(u); } return; }
   if (T.closest('a[href^="tel:"]')) { e.stopPropagation(); return; }
@@ -2994,7 +3076,7 @@ document.addEventListener('click', e => {
   if (T.closest('[data-logmore]')) { logN += 60; openLog(true); return; }
   const lu = T.closest('[data-logundo]'); if (lu) { logUndo(lu.dataset.logundo); return; }
   const lo = T.closest('[data-logopen]'); if (lo) { const [sec, id] = lo.dataset.logopen.split('|');
-    if (sec === 'meta') return openMetaForm(); if (sec === 'expenses') return openExpense(id); if (sec === 'stops') { cityOpen = id; return openCity(id); }
+    if (sec === 'meta') return openMetaForm(); if (sec === 'expenses') return openExpense(id); if (sec === 'plans') return openPlan(id); if (sec === 'stops') { cityOpen = id; return openCity(id); }
     if (sec === 'options') { const o = data.options?.[id]; if (o) { const [ps, pid] = o.parent.split(':'); return openForm(ps, pid); } }
     return openForm(sec, id); }
   const re = T.closest('[data-reded]'); if (re) { e.preventDefault(); openRouteEd({ focus: re.dataset.reded || undefined }); return; }
