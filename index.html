@@ -306,6 +306,42 @@ details.adv>summary::-webkit-details-marker{display:none}
 .flist{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}
 .flist label{display:flex;align-items:center;gap:8px;background:var(--bg2);border-radius:12px;padding:8px 10px;color:var(--text);font-size:14px}
 .flist input{width:auto}
+/* схема маршрута: города «почти как на карте», стрелки переездов, лента дней */
+.sch{padding:4px 2px 0;overflow:hidden}
+.sch svg{display:block;width:100%;max-width:540px;margin:0 auto;height:auto;touch-action:manipulation}
+.sch text{font-family:inherit;-webkit-user-select:none;user-select:none}
+.sch .lb{font-size:12.5px;font-weight:600;fill:var(--text);paint-order:stroke;stroke:var(--card);stroke-width:3.5px;stroke-linejoin:round}
+.sch .ls{font-size:10.5px;fill:var(--hint);paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round}
+.sch .schn,.sch .sche[data-joinstop]{cursor:pointer}
+.sch .cur{animation:schp 1.8s ease-in-out infinite}
+@keyframes schp{0%,100%{opacity:.9}50%{opacity:.25}}
+.schleg{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:6px 10px 10px;font-size:11.5px;color:var(--hint)}
+.schleg svg{width:26px;height:8px;vertical-align:middle;margin-right:4px}
+.schleg .chip{margin-left:auto;font-size:12px;padding:5px 10px}
+.schtl{display:flex;gap:3px;overflow-x:auto;padding:10px 2px 10px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.schtl::-webkit-scrollbar{display:none}
+.tld{flex:none;width:40px;border:0;border-radius:12px;background:var(--card);padding:3px 0 7px;display:grid;justify-items:center;color:var(--text);box-shadow:inset 0 -3px 0 var(--c,transparent),var(--shadow);font:inherit;line-height:1.15}
+.tld .ti{height:16px;font-size:12px}.tld b{font-size:15px}
+.tld i{font-style:normal;font-size:9.5px;color:var(--hint);text-transform:uppercase}
+.tld.on{background:var(--text);color:var(--card)}.tld.on i{color:inherit;opacity:.7}
+.tld.today:not(.on) b{color:var(--btn)}
+.tld.past:not(.on){opacity:.5}
+.tlm{flex:none;align-self:center;font-size:11px;font-weight:600;color:var(--hint);text-transform:uppercase;padding:0 3px 0 7px}
+.schd .schd-f{display:flex;gap:8px;padding:8px 14px 12px;border-top:1px solid var(--line)}
+/* «Сейчас»: ближайшее событие с обратным отсчётом и планы на сегодня */
+.nowc{padding:12px 14px;margin-bottom:12px;cursor:pointer;background:linear-gradient(135deg,color-mix(in srgb,var(--btn) 14%,var(--card)),var(--card) 72%)}
+.nowc:active{transform:scale(.99)}
+.nowc-l{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--btn);display:flex;align-items:center;gap:6px;white-space:nowrap;overflow:hidden}
+.nowc-l i{flex:none;width:7px;height:7px;border-radius:50%;background:var(--ok);animation:schp 1.8s ease-in-out infinite}
+.nowc-b{display:flex;align-items:center;gap:12px;margin-top:8px}
+.nowc-ic{font-size:26px;flex:none;line-height:1}
+.nowc-b .grow>b{font-size:16px;display:block;line-height:1.25;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.nowc-b .muted .w{color:var(--warn);font-weight:600}
+.nowc-n{flex:none;min-width:60px;text-align:center;border-radius:14px;padding:8px 8px 7px;background:var(--btn);color:var(--btn-text,#fff);line-height:1.05}
+.nowc-n b{font-size:22px;display:block;font-variant-numeric:tabular-nums}.nowc-n span{font-size:10.5px;opacity:.85;text-transform:uppercase;letter-spacing:.03em}
+.nowc-n.txt b{font-size:14px;padding:5px 0 4px}
+.nowc-t{margin-top:10px;padding-top:9px;border-top:1px solid var(--line);font-size:13px;color:var(--hint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nowc-t b{color:var(--text);font-weight:600}
 /* планы дня: занятия, заметки и ссылки прямо в разделе «По дням» */
 .dadd{flex:none;width:34px;height:34px;border:0;border-radius:50%;background:var(--soft);color:var(--link);font-size:21px;line-height:1;padding:0}
 .dadd:active{transform:scale(.92)}
@@ -982,8 +1018,68 @@ function askMeOnce() {
 // порядок: по приезду, при равенстве короткая остановка (поездка на день) раньше длинной
 const stopsSorted = () => list('stops').sort((a, b) => (a.from || '').localeCompare(b.from || '') || (a.to || a.from || '').localeCompare(b.to || b.from || '') || (a.createdAt || 0) - (b.createdAt || 0));
 const cityColor = city => { const i = stopsSorted().findIndex(s => s.city === city); return CCOL[(i < 0 ? 0 : i) % CCOL.length]; };
-const flagOf = s => FLAGS[s?.country] || '';
+const flagOf = s => FLAGS[s?.country] || ccFlag(stopCC(s));
 const shortPt = s => { if (!s) return ''; const m = s.match(/\(([A-Z]{3})\)/); return m ? m[1] : s.split(',')[0].trim(); };
+/* --- страны мира: код, флаг и валюта ---
+   Базу городов и стран в приложение не кладём: координаты и страну города узнаём по названию (OpenStreetMap) и сохраняем
+   в самой поездке, названия стран, валют и их значки берём у браузера (Intl). С собой везём только таблицу «страна → валюта». */
+const CC_CUR = Object.fromEntries('AD:EUR AE:AED AF:AFN AG:XCD AI:XCD AL:ALL AM:AMD AO:AOA AR:ARS AS:USD AT:EUR AU:AUD AW:AWG AX:EUR AZ:AZN BA:BAM BB:BBD BD:BDT BE:EUR BF:XOF BG:EUR BH:BHD BI:BIF BJ:XOF BL:EUR BM:BMD BN:BND BO:BOB BQ:USD BR:BRL BS:BSD BT:BTN BW:BWP BY:BYN BZ:BZD CA:CAD CD:CDF CF:XAF CG:XAF CH:CHF CI:XOF CK:NZD CL:CLP CM:XAF CN:CNY CO:COP CR:CRC CU:CUP CV:CVE CW:ANG CY:EUR CZ:CZK DE:EUR DJ:DJF DK:DKK DM:XCD DO:DOP DZ:DZD EC:USD EE:EUR EG:EGP ER:ERN ES:EUR ET:ETB FI:EUR FJ:FJD FK:FKP FM:USD FO:DKK FR:EUR GA:XAF GB:GBP GD:XCD GE:GEL GF:EUR GG:GBP GH:GHS GI:GIP GL:DKK GM:GMD GN:GNF GP:EUR GQ:XAF GR:EUR GT:GTQ GU:USD GW:XOF GY:GYD HK:HKD HN:HNL HR:EUR HT:HTG HU:HUF ID:IDR IE:EUR IL:ILS IM:GBP IN:INR IQ:IQD IR:IRR IS:ISK IT:EUR JE:GBP JM:JMD JO:JOD JP:JPY KE:KES KG:KGS KH:KHR KI:AUD KM:KMF KN:XCD KP:KPW KR:KRW KW:KWD KY:KYD KZ:KZT LA:LAK LB:LBP LC:XCD LI:CHF LK:LKR LR:LRD LS:LSL LT:EUR LU:EUR LV:EUR LY:LYD MA:MAD MC:EUR MD:MDL ME:EUR MF:EUR MG:MGA MH:USD MK:MKD ML:XOF MM:MMK MN:MNT MO:MOP MP:USD MQ:EUR MR:MRU MS:XCD MT:EUR MU:MUR MV:MVR MW:MWK MX:MXN MY:MYR MZ:MZN NA:NAD NC:XPF NE:XOF NG:NGN NI:NIO NL:EUR NO:NOK NP:NPR NR:AUD NU:NZD NZ:NZD OM:OMR PA:USD PE:PEN PF:XPF PG:PGK PH:PHP PK:PKR PL:PLN PM:EUR PR:USD PS:ILS PT:EUR PW:USD PY:PYG QA:QAR RE:EUR RO:RON RS:RSD RU:RUB RW:RWF SA:SAR SB:SBD SC:SCR SD:SDG SE:SEK SG:SGD SH:SHP SI:EUR SK:EUR SL:SLE SM:EUR SN:XOF SO:SOS SR:SRD SS:SSP ST:STN SV:USD SX:ANG SY:SYP SZ:SZL TC:USD TD:XAF TG:XOF TH:THB TJ:TJS TL:USD TM:TMT TN:TND TO:TOP TR:TRY TT:TTD TV:AUD TW:TWD TZ:TZS UA:UAH UG:UGX US:USD UY:UYU UZ:UZS VA:EUR VC:XCD VE:VES VG:USD VI:USD VN:VND VU:VUV WF:XPF WS:WST XK:EUR YE:YER YT:EUR ZA:ZAR ZM:ZMW ZW:USD'.split(' ').map(x => x.split(':')));
+const CNAME = { US: 'США', KR: 'Южная Корея', KP: 'Северная Корея', HK: 'Гонконг', MO: 'Макао', CD: 'ДР Конго', CG: 'Конго', MD: 'Молдавия', ZA: 'ЮАР' };
+// Заморские территории: поиск относит их к «большой» стране, а флаг и деньги там свои (Таити: не евро, Гонконг: не юань)
+const TERR = { 'FR-PF': 'PF', 'FR-NC': 'NC', 'FR-971': 'GP', 'FR-972': 'MQ', 'FR-973': 'GF', 'FR-974': 'RE', 'FR-976': 'YT', 'FR-BL': 'BL', 'FR-MF': 'MF', 'FR-PM': 'PM', 'FR-WF': 'WF',
+  'CN-HK': 'HK', 'CN-MO': 'MO', 'US-PR': 'PR', 'US-GU': 'GU', 'US-VI': 'VI', 'US-AS': 'AS', 'US-MP': 'MP', 'NL-AW': 'AW', 'NL-CW': 'CW', 'NL-SX': 'SX' };
+const ccFlag = cc => /^[A-Za-z]{2}$/.test(cc || '') ? cc.toUpperCase().replace(/./g, ch => String.fromCodePoint(127397 + ch.charCodeAt(0))) : '';
+const ccName = cc => { if (CNAME[cc]) return CNAME[cc]; try { return new Intl.DisplayNames(['ru'], { type: 'region' }).of(cc) || ''; } catch { return ''; } };
+// Код страны по названию, которое человек вписал руками («Таиланд», «США», «Италия»)
+function ccOf(name) {
+  const k = String(name || '').trim().toLowerCase().replace(/ё/g, 'е'); if (!k) return '';
+  if (!ccOf.m) { ccOf.m = { 'сша': 'US', 'америка': 'US', 'соединенные штаты': 'US', 'соединенные штаты америки': 'US', 'корея': 'KR', 'англия': 'GB', 'эмираты': 'AE', 'оаэ': 'AE', 'кыргызстан': 'KG', 'молдова': 'MD', 'белоруссия': 'BY', 'турция': 'TR', 'чехия': 'CZ', 'голландия': 'NL', 'южно-африканская республика': 'ZA', 'соединенные штаты': 'US', 'великобритания': 'GB', 'объединенные арабские эмираты': 'AE' };
+    for (const cc of Object.keys(CC_CUR)) { const n = ccName(cc).toLowerCase().replace(/ё/g, 'е'); if (n && !ccOf.m[n]) ccOf.m[n] = cc; } }
+  return ccOf.m[k] || '';
+}
+const stopCC = x => String(x?.cc || ccOf(x?.country) || '').toUpperCase();
+
+/* Поиск места по названию. Правила сервиса: не чаще запроса в секунду и не «на каждую букву», поэтому ищем один раз
+   на город и запоминаем ответ на устройстве; найденное для остановок маршрута дописываем в поездку, чтобы было у всех. */
+let geoMem, geoChain = Promise.resolve();
+try { geoMem = JSON.parse(ls.get('trip-geo2')) || {}; } catch { geoMem = {}; }
+const geoBusy = new Map(), geoKey = (city, country) => String(country || '').trim().toLowerCase() + '|' + normCity(city);
+function geoFind(city, country) {
+  const k = geoKey(city, country), name = cityOfPt(city).replace(/\(.*?\)/g, '').trim();
+  if (!name) return Promise.resolve(null);
+  if (k in geoMem) return Promise.resolve(geoMem[k] || null);
+  if (geoBusy.has(k)) return geoBusy.get(k);
+  if (navigator.onLine === false) return Promise.resolve(null);
+  const p = new Promise(done => { geoChain = geoChain.then(async () => {
+    try {
+      const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&addressdetails=1&accept-language=ru&q=' + encodeURIComponent(name + (country ? ', ' + country : '')));
+      if (!r.ok) throw 0;
+      // первое по значимости место «с карты»: город, остров, область, озеро, бухта, гора, достопримечательность; кафе, отели и улицы пропускаем
+      const x = (await r.json()).find(y => /^(place|boundary|natural|water|waterway|tourism|leisure|historic|mountain_pass)$/.test(y.category) && !/hotel|hostel|guest_house|apartment|motel|boatyard/.test(y.type));
+      const ad = x?.address || {};
+      geoMem[k] = x ? { lat: +(+x.lat).toFixed(4), lng: +(+x.lon).toFixed(4), cc: TERR[ad['ISO3166-2-lvl3']] || TERR[ad['ISO3166-2-lvl4']] || String(ad.country_code || '').toUpperCase() } : 0;
+      ls.set('trip-geo2', JSON.stringify(geoMem));
+    } catch { /* нет сети или сервис занят: попробуем в следующий раз */ }
+    geoBusy.delete(k); done(geoMem[k] || null);
+    await new Promise(res => setTimeout(res, 1100));
+  }); });
+  geoBusy.set(k, p); return p;
+}
+// Остановкам без координат находим их и тихо дописываем в поездку (в историю это не попадает: человек ничего не менял).
+const geoTried = new Set();
+function geoEnrich() {
+  if (!TRIP || (CFG.firebase && mode !== 'fb')) return;   // пока идёт подключение к общей базе, ничего не дописываем
+  list('stops').forEach(st => {
+    if (st.lat != null || !st.city || geoTried.has(st.id + '|' + st.city + '|' + (st.country || ''))) return;
+    geoTried.add(st.id + '|' + st.city + '|' + (st.country || ''));
+    geoFind(st.city, st.country).then(g => { const cur = data.stops?.[st.id];
+      if (!g || !cur || cur.lat != null || cur.city !== st.city) return;
+      const add = clean({ lat: g.lat, lng: g.lng, cc: g.cc || cur.cc, country: cur.country || ccName(g.cc) });
+      // пишем по одному полю, чтобы не затереть правку, которую в эту секунду делает кто-то другой
+      if (mode === 'fb') Object.entries(add).forEach(([f, v]) => { if (cur[f] !== v) fbWrite(`stops/${st.id}/${f}`, v); });
+      else { data.stops[st.id] = { ...cur, ...add }; saveCache(); render(); } });
+  });
+}
 // Кто едет в этот город: пустой список = все участники
 const stopPpl = s => { const all = people(); return s?.who?.length ? all.filter(p => s.who.includes(p)) : all; };
 const normCity = x => cityOfPt(x).replace(/\(.*?\)/g, '').trim().toLowerCase();
@@ -1089,6 +1185,7 @@ function render() {
   const pc = mode === 'fb' ? pendingCount() : 0;
   $('#banner').innerHTML = mode === 'local' ? `<div class="banner">Локальный режим: данные видите только вы.</div>`
     : !online && fbStarted ? `<div class="banner off">📴 Нет сети. Всё видно, правки сохраняются на телефоне${pc ? ` (ждут отправки: ${pc})` : ''} и уйдут, когда появится связь.</div>` : '';
+  geoEnrich();
 }
 
 function renderHeader() {
@@ -1485,7 +1582,7 @@ function edAddSubmit(f) {
   const { X, prev, next, who } = edPlace(from, to, ed.add.after);
   const n = { id: uid(), city, country: X?.country, from, to, who: who?.length ? [...who] : undefined, createdAt: Date.now(), _new: 1 };
   if (X) { // вылазка из города: он делится на «до» и «после»
-    ed.st.push(n, JSON.parse(JSON.stringify({ id: uid(), city: X.city, country: X.country, lat: X.lat, lng: X.lng, mapUrl: X.mapUrl, who: X.who, from: to, to: X.to, createdAt: Date.now() + 1, _new: 1, _root: X._root || X.id })));
+    ed.st.push(n, JSON.parse(JSON.stringify({ id: uid(), city: X.city, country: X.country, cc: X.cc, lat: X.lat, lng: X.lng, mapUrl: X.mapUrl, who: X.who, from: to, to: X.to, createdAt: Date.now() + 1, _new: 1, _root: X._root || X.id })));
     X.to = from;
   } else { if (prev && prev.to > from) prev.to = from; if (next && next.from < to && next.to > to) next.from = to; ed.st.push(n); }
   ed.add = null; edPaint(n.id);
@@ -1549,7 +1646,8 @@ function edSave0() {
   ed.st.forEach(s => { const o = edOrig(s), d = edDiff(s); if (!Object.keys(d).length) return;
     if (s._del) return stopOps.push(['del', s.id]);
     const f = { city: s.city.trim(), from: s.from, to: s.to, who: edWho(s) };
-    stopOps.push(['put', s.id, o ? { ...o, ...f } : { country: s.country, lat: s.lat, lng: s.lng, mapUrl: s.mapUrl, createdAt: s.createdAt, ...f }]); });
+    const moved = o && normCity(o.city) !== normCity(f.city) ? { lat: undefined, lng: undefined, cc: undefined, mapUrl: undefined } : {};   // город переименовали: координаты найдём заново
+    stopOps.push(['put', s.id, o ? { ...o, ...moved, ...f } : { country: s.country, cc: s.cc, lat: s.lat, lng: s.lng, mapUrl: s.mapUrl, createdAt: s.createdAt, ...f }]); });
   ed = null; closeSheet(); openRow = null;
   stopOps.forEach(([op, id, v]) => op === 'del' ? del('stops', id) : put('stops', id, v));
   stayOps.forEach(([op, id, v]) => op === 'del' ? del('stays', id) : put('stays', id, v));
@@ -1699,68 +1797,290 @@ function openSplit(id) {
     <div class="actions"><button type="button" class="btn" data-close>Отмена</button><button class="btn pri">Разделить</button></div></form>`);
 }
 
+/* --- «Сейчас»: что ближайшее и сколько до него осталось ---
+   Время в билетах местное, поэтому часы и минуты считаем только для своих событий сегодняшнего дня
+   (участник в этот момент обычно там же, где событие); всё остальное считаем в днях, тут пояс не важен. */
+function nowCard() {
+  const { start, end } = tripRange(), t = todayKey();
+  if (!start || (end && t > end)) return '';
+  const now = new Date(), hm = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+  const evs = [];
+  mergeLegs(list('transport').filter(visible)).forEach(x => { const d = x.depart?.slice(0, 10); if (d && d >= t) evs.push({ d, time: fmtT(x.depart), o: 1, sec: 'transport', it: x }); });
+  list('stays').filter(visible).forEach(x => { if (x.checkin && x.checkin >= t) evs.push({ d: x.checkin, time: '', o: 3, sec: 'stays', it: x }); });
+  list('places').forEach(p => { if (p.day && p.day >= t) evs.push({ d: p.day, time: p.time || '', o: 2, sec: 'places', it: p }); });
+  list('plans').forEach(p => { if (p.day && p.day >= t) evs.push({ d: p.day, time: p.time || '', o: 2, sec: 'plans', it: p }); });
+  evs.sort((x, y) => x.d.localeCompare(y.d) || (x.time || '99').localeCompare(y.time || '99') || x.o - y.o);
+  const ahead = evs.filter(e => e.d > t || !e.time || e.time >= hm), next = ahead[0];   // сегодняшнее с прошедшим временем уже позади
+  const going = t >= start, st = going ? stopsOn(t).filter(x => !mineOnly() || stopPpl(x).includes(me)).pop() : null;
+  if (!next && !going) return '';
+  const face = e => e.sec === 'transport' ? [(TYPES[e.it.type] || TYPES.other)[0], `${cityOfPt(e.it.from)} → ${cityOfPt(e.it.to)}`]
+    : e.sec === 'stays' ? ['🏨', 'Заселение: ' + (e.it.name || e.it.city || '')] : e.sec === 'places' ? [(CATS[e.it.cat] || CATS.other)[0], e.it.name || '']
+    : [(PKIND[e.it.kind] || PKIND.do)[0], e.it.text || (e.it.link ? host(e.it.link) : '')];
+  const label = going ? `<i></i>Сейчас · ${st ? esc(st.city) + ' ' + flagOf(st) : 'в дороге'}` : 'Ближайшее';
+  if (!next) return `<div class="card nowc" id="nowc" data-dayadd="${t}"><div class="nowc-l">${label}</div>
+    <div class="nowc-b"><div class="nowc-ic">🌴</div><div class="grow"><b>Дальше по плану пусто</b><div class="muted">Нажми, чтобы добавить занятие на сегодня</div></div></div></div>`;
+  const [ic, title] = face(next), n = daysBetween(t, next.d);
+  let badge, when;
+  if (n === 0) {
+    const [h, m] = (next.time || '').split(':').map(Number), left = next.time ? h * 60 + m - now.getHours() * 60 - now.getMinutes() : -1;
+    const own = next.sec !== 'transport' && next.sec !== 'stays' ? true : !me || isMine(next.it);
+    when = 'сегодня' + (next.time ? ' в ' + next.time : '');
+    badge = left > 0 && own ? (left >= 60 ? `<div class="nowc-n"><b>${Math.floor(left / 60)}</b><span>ч ${left % 60 ? String(left % 60).padStart(2, '0') + ' мин' : ''}</span></div>` : `<div class="nowc-n"><b>${left}</b><span>мин</span></div>`)
+      : `<div class="nowc-n txt"><b>сегодня</b></div>`;
+  } else {
+    when = (n === 1 ? 'завтра' : fmtDW(next.d)) + (next.time ? ' в ' + next.time : '');
+    badge = n === 1 ? `<div class="nowc-n txt"><b>завтра</b></div>` : `<div class="nowc-n"><b>${n}</b><span>${plural(n, 'день', 'дня', 'дней')}</span></div>`;
+  }
+  const todo = next.it.status === 'todo' ? ` · <span class="w">${next.sec === 'transport' ? 'не куплено' : 'не забронировано'}</span>` : '';
+  const rest = ahead.filter(e => e !== next && e.d === t), cut = x => x.length > 26 ? x.slice(0, 25) + '…' : x;
+  const more = rest.length ? `<div class="nowc-t">Сегодня ещё: ${rest.slice(0, 2).map(e => { const [i2, t2] = face(e); return `${e.time ? e.time + ' ' : ''}${i2} <b>${esc(cut(t2))}</b>`; }).join(' · ')}${rest.length > 2 ? ` и ещё ${rest.length - 2}` : ''}</div>` : '';
+  return `<div class="card nowc" id="nowc" data-goday="${next.d}"><div class="nowc-l">${label}</div>
+    <div class="nowc-b"><div class="nowc-ic">${ic}</div><div class="grow"><b>${esc(title)}</b><div class="muted">${when}${todo}</div></div>${badge}</div>${more}</div>`;
+}
+setInterval(() => { const el = document.getElementById('nowc'); if (el && !document.hidden && tab === 'route') el.outerHTML = nowCard(); }, 60000);   // отсчёт идёт сам, пока экран открыт
 function renderRoute() {
-  const seg = `<div class="seg"><button data-rview="sum" class="${routeView === 'sum' ? 'on' : ''}">☰ Сводка</button><button data-rview="map" class="${routeView === 'map' ? 'on' : ''}">🧭 Схема</button></div>`;
+  const seg = nowCard() + `<div class="seg"><button data-rview="sum" class="${routeView === 'sum' ? 'on' : ''}">☰ Сводка</button><button data-rview="map" class="${routeView === 'map' ? 'on' : ''}">🧭 Схема</button></div>`;
   if (routeView === 'sum') { $('#tab-route').innerHTML = seg + (stopsSorted().length ? renderSummary() : `<div class="empty"><b>🧭</b>Добавьте первый город<br><br><button class="chip link" data-add="stops">＋ Город</button></div>`); return; }
   renderSchema(seg);
 }
+/* --- схема маршрута ---
+   Города стоят «почти как на карте»: север сверху, восток справа, но большие расстояния сжаты, а близкие города
+   раздвинуты, чтобы подписи читались. Между городами дуги со стрелками, внизу лента дней. Плиток карты нет, поэтому
+   схема работает и без сети. Координаты берём у остановок; чего не хватает (и город вылета из дома), узнаём по названию. */
+let schDay = '';
+// Координаты города для схемы: из памяти устройства; если их ещё нет, узнаём в фоне и перерисовываем
+function geoOf(city, country) {
+  const k = geoKey(city, country);
+  if (geoMem[k]) return [geoMem[k].lat, geoMem[k].lng];
+  if (!(k in geoMem)) geoFind(city, country).then(g => { if (g && tab === 'route' && routeView === 'map') render(); });
+  return null;
+}
+// События одного дня в том же порядке, что и в разделе «По дням»
+function dayEvents(d) {
+  const out = [];
+  mergeLegs(list('transport').filter(visible)).forEach(t => { if (t.depart?.slice(0, 10) === d) out.push({ o: 1, time: fmtT(t.depart), sec: 'transport', it: t }); });
+  list('stays').filter(visible).forEach(x => { if (x.checkout === d) out.push({ o: 0, sec: 'stays', it: x, kind: 'out' }); if (x.checkin === d) out.push({ o: 3, sec: 'stays', it: x, kind: 'in' }); });
+  list('places').forEach(p => { if (p.day === d) out.push({ o: 2, time: p.time || '', sec: 'places', it: p }); });
+  list('plans').forEach(p => { if (p.day === d) out.push({ o: 2, time: p.time || '', sec: 'plans', it: p }); });
+  return out.sort((x, y) => x.o - y.o || (x.time || '99').localeCompare(y.time || '99'));
+}
+// Узлы (города) и рёбра (переезды) схемы
+function schGraph(stops, trs) {
+  const { by, before, after, home } = legsByStop(trs), groups = homeGroups(stops, home, after), allBy = legsByStop(list('transport')).by;
+  const nodes = new Map();
+  const node = (city, st) => { const k = normCity(city); let n = nodes.get(k);
+    if (!n) nodes.set(k, n = { k, city: cityOfPt(city).replace(/\(.*?\)/g, '').trim(), stops: [], lat: null, lng: null });
+    if (st) { n.stops.push(st); n.country ||= st.country; if (n.lat == null && st.lat != null && st.lng != null) { n.lat = +st.lat; n.lng = +st.lng; } }
+    return n; };
+  stops.forEach(x => node(x.city, x));
+  const firstT = list('transport').filter(t => t.depart && t.from).sort((x, y) => x.depart.localeCompare(y.depart))[0];
+  const homeN = firstT && !nodes.has(normCity(firstT.from)) ? Object.assign(node(firstT.from), { home: true }) : null;
+  nodes.forEach(n => { if (n.lat == null) { const g = geoOf(n.city, n.home ? '' : n.country); if (g) { n.lat = g[0]; n.lng = g[1]; } } });
+  const info = legs => { const m = mergeLegs(legs), ok = m.filter(t => t.status !== 'todo');
+    return { legs: m, type: (ok[0] || m[0])?.type || '', st: !m.length ? 'none' : ok.length ? 'ok' : 'todo', days: m.map(t => (t.depart || '').slice(0, 10)).filter(Boolean) }; };
+  const edges = [], all = people().length;
+  stops.forEach(x => {
+    const legs = by[x.id] || [], preds = prevStops(x, mineOnly() ? [me] : null).filter(p => normCity(p.city) !== normCity(x.city));
+    const join = !legs.length && mineOnly() && (allBy[x.id] || []).length ? x.id : '';
+    if (!preds.length) { if (homeN && !prevStops(x).length) edges.push({ a: homeN, b: node(x.city), date: x.from, ppl: stopPpl(x), join, ...info([...(x === stops[0] ? before : []), ...legs]) }); return; }
+    preds.forEach(p => { const own = legs.filter(t => normCity(t.from) === normCity(p.city));
+      edges.push({ a: node(p.city), b: node(x.city), date: x.from, ppl: stopPpl(x).filter(q => stopPpl(p).includes(q)), join, ...info(own.length || preds.length > 1 ? own : legs) }); });
+  });
+  if (homeN) groups.forEach(g => edges.push({ a: node(g.stop.city), b: homeN, date: (g.legs[0]?.depart || g.stop.to || '').slice(0, 10), ppl: g.ppl, early: !g.fin, back: true, ...info(g.legs) }));
+  edges.forEach(e => { e.part = e.ppl.length && e.ppl.length < all; e.side = e.part && !e.back && e.b.stops.some(x => stops.some(o => o !== x && overl(x, o) && disj(x, o))); });
+  return { nodes: [...nodes.values()], edges, homeN };
+}
+// Расстановка: по каждой оси большие промежутки сжимаем, маленькие растягиваем (порядок сторон света сохраняется),
+// потом раздвигаем узлы, пока подписи не перестанут налезать друг на друга.
+function schLayout(nodes, W, H) {
+  const key = 'v3' + nodes.map(n => n.k + ':' + n.lat + ',' + n.lng).join('|') + W + H;
+  if (schLayout.k === key) { nodes.forEach(n => Object.assign(n, schLayout.p[n.k])); return; }
+  nodes.forEach(n => { n.w = Math.max(48, n.city.length * 7 + 12); });
+  const known = nodes.filter(n => n.lat != null);
+  { const ls2 = [...new Set(known.map(n => n.lng))].sort((x, y) => x - y); let cut = null, big = ls2.length ? ls2[0] + 360 - ls2[ls2.length - 1] : 0;
+    ls2.forEach((v, i) => { if (i && v - ls2[i - 1] > big) { big = v - ls2[i - 1]; cut = ls2[i - 1]; } });
+    nodes.forEach(n => { n.lx = n.lng != null && cut != null && n.lng <= cut ? n.lng + 360 : n.lng; }); }   // самый широкий пустой промежуток по долготе уходит на края схемы
+  const axis = get => { const vals = [...new Set(known.map(get))].sort((x, y) => x - y), pos = new Map(); let acc = 0;
+    vals.forEach((v, i) => { if (i) acc += Math.pow(v - vals[i - 1], 0.3); pos.set(v, acc); }); return v => acc ? pos.get(v) / acc : 0.5; };
+  const fx = axis(n => n.lx), fy = axis(n => -n.lat), L = 40, R = 40, T = 24, B = 46;
+  known.forEach(n => { n.tx = L + fx(n.lx) * (W - L - R); n.ty = T + fy(-n.lat) * (H - T - B); });
+  // Координаты ещё не нашлись (или названия на карте нет): ставим город между соседями по маршруту,
+  // а если координат нет ни у кого, раскладываем маршрут «змейкой» по порядку: всё равно видно, куда за чем едем.
+  const seq = [...nodes.filter(n => n.home), ...nodes.filter(n => !n.home)];
+  if (!known.length) { const per = Math.min(seq.length > 8 ? 4 : 3, seq.length);
+    seq.forEach((n, i) => { const r = Math.floor(i / per), c = i % per, cc = r % 2 ? per - 1 - c : c;
+      n.tx = L + (per === 1 ? 0.5 : 0.08 + 0.84 * cc / (per - 1)) * (W - L - R); n.ty = T + r * 86 + (cc % 2 ? 14 : 0); }); }
+  else seq.forEach((n, i) => { if (n.lat != null) return;
+    let p = i - 1, q = i + 1; while (p >= 0 && seq[p].lat == null) p--; while (q < seq.length && seq[q].lat == null) q++;
+    const Pn = seq[p], Qn = seq[q];
+    if (Pn && Qn) { const f = (i - p) / (q - p); n.tx = Pn.tx + (Qn.tx - Pn.tx) * f + 12; n.ty = Pn.ty + (Qn.ty - Pn.ty) * f + 12; }
+    else { const O = Pn || Qn, k = Pn ? i - p : q - i; n.tx = O.tx + 50 * k * (O.tx > W / 2 ? -1 : 1); n.ty = O.ty + 44 * k * (O.ty > H / 2 ? -1 : 1); } });
+  nodes.forEach(n => { n.x = n.tx; n.y = n.ty; });
+  const N = 420, REP = 150;
+  for (let it = 0; it < N; it++) {
+    const cool = 1 - it / N;
+    for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
+      const p = nodes[i], q = nodes[j]; let dx = q.x - p.x, dy = q.y - p.y;
+      if (!dx && !dy) { dx = (i % 2 ? 1 : -1) * 0.5; dy = 0.5; }
+      const dist = Math.hypot(dx, dy);
+      if (dist < REP) { const f = 7 * cool * (1 - dist / REP) ** 2, ux = dx / dist, uy = dy / dist; p.x -= ux * f; p.y -= uy * f; q.x += ux * f; q.y += uy * f; }   // расталкиваем соседей в свободное место
+      const hw = (p.w + q.w) / 2 + 8, hh = 56; dx = q.x - p.x; dy = q.y - p.y;
+      if (Math.abs(dx) >= hw || Math.abs(dy) >= hh) continue;                       // подписи не налезают
+      const ox = hw - Math.abs(dx), oy = hh - Math.abs(dy);
+      if (ox / hw < oy / hh) { const sg = dx >= 0 ? 1 : -1; p.x -= sg * ox / 2; q.x += sg * ox / 2; } else { const sg = dy >= 0 ? 1 : -1; p.y -= sg * oy / 2; q.y += sg * oy / 2; }
+    }
+    nodes.forEach(n => { n.x += (n.tx - n.x) * 0.02 * cool; n.y += (n.ty - n.y) * 0.02 * cool;
+      n.x = Math.min(W - n.w / 2 - 4, Math.max(n.w / 2 + 4, n.x)); n.y = Math.min(H - 46, Math.max(46, n.y)); });
+  }
+  schLayout.k = key; schLayout.p = Object.fromEntries(nodes.map(n => [n.k, { x: n.x, y: n.y, w: n.w }]));
+}
+// Дуга переезда: выгибается вправо по ходу движения (k = 1), сильнее или в другую сторону (k = -1, 1.9 ...)
+const schArc = (a, b, k) => { const dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1, bend = Math.max(20, Math.min(34, len * 0.16)) * k;
+  const cx = (a.x + b.x) / 2 - dy / len * bend, cy = (a.y + b.y) / 2 + dx / len * bend;
+  return { cx, cy, at: t => [(1 - t) * (1 - t) * a.x + 2 * t * (1 - t) * cx + t * t * b.x, (1 - t) * (1 - t) * a.y + 2 * t * (1 - t) * cy + t * t * b.y] }; };
+// Точки, по которым идёт стрелка, и место её значка: по готовой геометрии (e.g), а пока её нет, по дуге «по умолчанию»
+function schPts(e) {
+  const { a, b } = e;
+  if (e.back) { const len = Math.hypot(b.x - a.x, b.y - a.y) || 1, vx = e.g ? e.g.vx : (b.x - a.x) / len, vy = e.g ? e.g.vy : (b.y - a.y) / len;
+    return { pts: [16, 24, 32, 40].map(d => [a.x + vx * d, a.y + vy * d]), icon: [a.x + vx * 54, a.y + vy * 54] }; }
+  const arc = e.g || schArc(a, b, e.k0);
+  return { pts: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9].map(arc.at), icon: e.g ? e.g.mid : arc.at(0.5) };
+}
+// С какой стороны от города поставить подпись (снизу, сверху, справа, слева), чтобы она меньше всего мешала стрелкам и соседям.
+// На маршруте «с севера на юг» стрелка выходит из города вниз, и подпись снизу оказалась бы прямо под ней.
+function schLabels(nodes, edges, W, H) {
+  const box = (n, sd) => sd === 'b' ? [n.x - n.w / 2, n.y + 13, n.x + n.w / 2, n.y + 43] : sd === 't' ? [n.x - n.w / 2, n.y - 47, n.x + n.w / 2, n.y - 17]
+    : sd === 'r' ? [n.x + 18, n.y - 15, n.x + 14 + n.w, n.y + 15] : [n.x - 14 - n.w, n.y - 15, n.x - 18, n.y + 15];
+  const hit = (b, c) => b[0] < c[2] && c[0] < b[2] && b[1] < c[3] && c[1] < b[3];
+  const geo = edges.map(e => ({ e, ...schPts(e) }));
+  nodes.forEach(n => { if (!n.lb) { n.ls = 'b'; n.lb = box(n, 'b'); } });
+  for (let pass = 0; pass < 2; pass++) nodes.forEach(n => {
+    let best = null;
+    for (const [sd, pref] of [['b', 0], ['t', 5], ['r', 9], ['l', 11]]) {
+      const b = box(n, sd); let sc = pref + (sd === n.ls ? -3 : 0);   // без причины подпись не перескакивает
+      if (b[0] < 2 || b[2] > W - 2) sc += 1000;   // по высоте схема подстроится сама, а вот вбок подписи вылезать некуда
+      nodes.forEach(m => { if (m === n) return; if (hit(b, [m.x - 13, m.y - 13, m.x + 13, m.y + 13])) sc += 200; if (hit(b, m.lb)) sc += 150; });
+      const inB = (p, pad) => p[0] > b[0] - pad && p[0] < b[2] + pad && p[1] > b[1] - pad && p[1] < b[3] + pad;
+      geo.forEach(({ e, pts, icon }) => { if (pts.some(p => inB(p, 3)) || inB(icon, 11)) sc += e.a === n || e.b === n ? 60 : 25; });
+      if (!best || sc < best.sc) best = { sd, b, sc };
+    }
+    n.ls = best.sd; n.lb = best.b;
+  });
+}
+// Геометрия стрелок. Дуга по умолчанию выгибается вправо по ходу движения: «туда» и «обратно» между двумя городами не сливаются.
+// Если на пути чужой город или подпись, пробуем выгнуть сильнее или в другую сторону; значок переезда сдвигаем вдоль дуги на свободное место.
+function schRoute(nodes, edges, W, H) {
+  const placed = [];   // где уже стоят значки переездов: следующие не должны на них налезать
+  const inLb = (px, py, n, pad) => px > n.lb[0] - pad && px < n.lb[2] + pad && py > n.lb[1] - pad && py < n.lb[3] + pad;
+  // точка свободна, если не задевает чужой город и его подпись
+  const free = (px, py, a, b, pad) => px > 10 && px < W - 10 && py > -20 && py < H + 20 && nodes.every(n => n === a || n === b
+    || !(Math.hypot(px - n.x, py - n.y) < 16 + pad || inLb(px, py, n, pad)));
+  const iconFree = (px, py) => placed.every(q => Math.hypot(px - q[0], py - q[1]) > 21);
+  const offLabel = (px, py, n) => !inLb(px, py, n, 9);   // не на подписи своего же города
+  edges.forEach(e => {
+    const { a, b } = e, dx = b.x - a.x, dy = b.y - a.y, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
+    if (e.back) {   // дорога домой: короткая стрелка в сторону дома, чтобы длинная линия не перечёркивала маршрут
+      let vx = ux, vy = uy, bx = 0, by = 0;
+      for (const ang of [0, 0.6, -0.6, 1.2, -1.2, 1.9, -1.9, 2.6, -2.6, Math.PI]) {
+        const c0 = Math.cos(ang), s0 = Math.sin(ang); vx = ux * c0 - uy * s0; vy = ux * s0 + uy * c0; bx = a.x + vx * 54; by = a.y + vy * 54;
+        if (free(bx, by, a, null, 12) && free(a.x + vx * 30, a.y + vy * 30, a, null, 4) && iconFree(bx, by) && offLabel(bx, by, a)) break;
+      }
+      placed.push([bx, by]); e.g = { vx, vy, bx, by }; return;
+    }
+    // перебираем изгибы и места для значка, берём вариант с наименьшим числом помех (первый без помех берём сразу)
+    let best = null;
+    (e.k0 > 1 ? [e.k0, e.k0 + 0.9, e.k0 + 1.8, e.k0 + 2.7] : [1, -1, 1.9, -1.9, 2.9, -2.9, 4, -4]).some((k, ki) => {
+      const { cx, cy, at } = schArc(a, b, k);
+      const clear = [0.15, 0.25, 0.35, 0.5, 0.65, 0.75, 0.85].every(t => { const p = at(t); return free(p[0], p[1], a, b, 2); });
+      return [0.5, 0.42, 0.58, 0.34, 0.66, 0.27, 0.73].some((t, ti) => { const m = at(t);
+        const bad = (clear ? 0 : 2) + (free(m[0], m[1], a, b, 10) ? 0 : 3) + (iconFree(m[0], m[1]) ? 0 : 5) + (offLabel(m[0], m[1], a) && offLabel(m[0], m[1], b) ? 0 : 3)
+          + (Math.hypot(m[0] - a.x, m[1] - a.y) > 24 && Math.hypot(m[0] - b.x, m[1] - b.y) > 28 ? 0 : 2) + ki * 0.3 + ti * 0.05;
+        if (!best || bad < best.bad) best = { cx, cy, at, mid: m, bad };
+        return bad < 0.3; });
+    });
+    placed.push(best.mid); e.g = best;
+  });
+}
 function renderSchema(seg) {
   let stops = stopsSorted();
-  const allT = list('transport');
-  const trs = allT.filter(visible);
-  const { by, before, after, home } = legsByStop(trs);
-  const groups = homeGroups(stops, home, after);
   if (mineOnly()) stops = stops.filter(x => stopPpl(x).includes(me));
-  const allBy = legsByStop(allT).by;
-  const stays = list('stays'), places = list('places'), notes = list('notes');
-  const myTickets = trs.filter(t => t.status !== 'todo').length;
-  const st = stays.filter(visible), stOk = st.filter(s => s.status !== 'todo').length;
-  const mineMode = view === 'mine' && me;
-  let h = `<div class="stats">
-    <button class="stat tap" data-go="book:tickets"><b>${myTickets}</b><span>${mineMode ? 'мои билеты' : 'билетов'}</span></button>
-    <button class="stat tap" data-go="book:stays"><b>${stOk}<span style="font-size:14px;color:var(--hint)">/${st.length}</span></b><span>жильё готово</span></button>
-    <button class="stat tap" data-go="notes"><b>${notes.length}</b><span>заметок</span></button></div>`;
-  h = seg + h;
-  if (!stops.length) return $('#tab-route').innerHTML = h + `<div class="empty"><b>🧭</b>Добавьте первый город маршрута<br><br><button class="chip link" data-add="stops">＋ Город</button></div>`;
-  if (mineMode && !trs.some(t => t.who?.includes(me)) && likeButtons()) h += `<div class="card" style="margin-top:10px"><b>✈️ У тебя пока нет билетов</b><div class="muted" style="margin:2px 0 10px">Летишь теми же рейсами, что и кто-то из компании? Отметь в одно нажатие:</div><div class="chips">${likeButtons()}</div></div>`;
-  h += `<div class="h2">Схема маршрута <button data-add="stops">＋ город</button></div><div class="jr">`;
-  const first = before[0] || (by[stops[0].id] || [])[0];
-  if (first) h += `<div class="node home"><div class="node-h"><b style="font-size:15px">🏠 ${esc(cityOfPt(first.from))}</b><span class="n">старт ${fmtD(first.depart)}</span></div></div>`;
-  mergeLegs(before).forEach(t => h += legHtml(t));
-  const shownSt = new Set();
-  const stopBlock = (s, i) => { let h = '';
-    const legs = by[s.id] || [];
-    if (legs.length) mergeLegs(legs).forEach(t => h += legHtml(t));
-    else if (mineMode && (allBy[s.id] || []).length) h += `<div class="leg gap tap" data-joinstop="${s.id}"><div class="ic">❔</div>У тебя нет билета до ${esc(s.city)}. <u>Лечу с остальными</u> или <u>загрузить свой</u></div>`;
-    else if (i > 0) h += gapHtml(prevStops(s, mineMode ? [me] : null).map(o => o.city).join(' / ') || stops[i-1].city, s.city, s.from);
-    else if (mineMode) h += gapHtml('', s.city, s.from, `Как ты добираешься до ${esc(s.city)}? <u>Добавить билет</u>`);
-    const n = s.from && s.to ? daysBetween(s.from, s.to) : 0;
-    const inS = stays.filter(x => stayInStop(x, s) && visible(x)), cs = inS.filter(x => !shownSt.has(x.id)); cs.forEach(x => shownSt.add(x.id));
-    const pc = places.filter(p => p.city === s.city).length, nc = notes.filter(x => x.city === s.city).length;
-    const stayChips = !cs.length && inS.length ? `<span class="chip">🛏 живём там же</span>` : cs.length ? cs.map(x => {
-        if (x.status !== 'todo') return `<span class="chip">🏨 ${esc(x.name)}</span>`;
-        const k = list('options').filter(o => o.parent === 'stays:' + x.id).length;
-        return `<span class="chip" style="color:var(--warn)">🔎 Ищем жильё${k ? ` · ${k} вар.` : ''}</span>`;
-      }).join('') : (n ? `<span class="chip" style="color:var(--warn)">🏨 жильё не указано</span>` : '');
-    h += `<div class="node tap" style="--c:${CCOL[i % CCOL.length]}" data-city="${s.id}">
-      <div class="node-h"><span>${flagOf(s)}</span><b>${esc(s.city)}</b><span class="n">${n ? nights(n) : ''}</span></div>
-      <div class="node-d">${s.from && s.from === s.to ? fmtDW(s.from) + ' · на один день' : (s.from ? fmtDW(s.from) : '') + (s.to ? ' → ' + fmtDW(s.to) : '')}</div>
-      <div class="chips">${someoneOut({ ppl: stopPpl(s) }) ? `<span class="chip pplc">${avs(stopPpl(s), 6)}</span>` : ''}${stayChips}${pc ? `<span class="chip">📍 ${pc}</span>` : ''}${nc ? `<span class="chip">💬 ${nc}</span>` : ''}</div></div>`;
-    const g = groups.find(x => x.stop === s);
-    if (g && !g.fin) { h += `<div class="jbr">`; mergeLegs(g.legs).forEach(t => h += legHtml(t)); if (!g.legs.length) h += gapHtml(s.city, 'Домой', s.to, `Билеты домой не добавлены. <u>Добавить</u>`); h += `<div class="node home"><div class="node-h"><b style="font-size:15px">🏠 Домой: ${esc(g.ppl.join(', '))}</b><span class="n">${s.to ? '~' + fmtD(s.to) : ''}</span></div></div></div>`; }
-      return h; };
-  routeItems(stops).forEach(it => {
-    if (!it.fork) { h += stopBlock(it.stop, stops.indexOf(it.stop)); return; }
-    h += `<div class="fk"><div class="fk-h">🔀 <b>${fmtD(it.from)}</b> разделяемся${it.lanes.length > 2 ? ` · ${it.lanes.length} группы, листай вбок →` : ''}</div><div class="fkc ${it.lanes.length > 2 ? 'many' : ''}" style="--n:${it.lanes.length}">`;
-    it.lanes.forEach((l, k) => { h += `<div class="fkl" style="--lc:${LCOL[(k + 1) % LCOL.length]}"><div class="fkh">${avs(l.ppl, 6)}</div>${l.stops.map(s => stopBlock(s, stops.indexOf(s))).join('')}</div>`; });
-    h += `</div>${it.join ? `<div class="fk-h">🔁 <b>${fmtD(it.next.from)}</b> встречаемся: ${esc(it.next.city)}</div>` : ''}</div>`;
+  if (!stops.length) return $('#tab-route').innerHTML = seg + `<div class="empty"><b>🧭</b>Добавьте первый город маршрута<br><br><button class="chip link" data-add="stops">＋ Город</button></div>`;
+  const trs = list('transport').filter(visible), mineMode = view === 'mine' && me;
+  const { nodes, edges } = schGraph(stops, trs), W = 360, H0 = nodes.length > 13 ? 480 : nodes.length > 9 ? 410 : nodes.length > 5 ? 360 : 300;
+  // встречные стрелки (туда и обратно) и повторные переезды между теми же городами разводим подальше друг от друга
+  edges.forEach((e, i) => { if (e.back) return; const same = edges.slice(0, i).filter(o => !o.back && o.a === e.a && o.b === e.b).length, twin = edges.some(o => !o.back && o.a === e.b && o.b === e.a);
+    e.k0 = (twin ? 1.5 : 1) + same * 1.1; });
+  schLayout(nodes, W, H0);
+  schLabels(nodes, edges, W, H0); schRoute(nodes, edges, W, H0);
+  schLabels(nodes, edges, W, H0); schRoute(nodes, edges, W, H0);   // второй круг: подписи уже знают, как на самом деле пошли стрелки
+  // пустые поля сверху и снизу отрезаем: один-два города не должны висеть посреди большой пустой карточки
+  const ys = nodes.flatMap(n => [n.y - 20, n.y + 20, n.lb[1], n.lb[3]]).concat(edges.flatMap(e => { const g = schPts(e); return [...g.pts.map(p => p[1]), g.icon[1] - 14, g.icon[1] + 14]; }));
+  const pad = nodes.length > 2 ? 10 : 26, top = Math.floor(Math.min(...ys) - pad), H = Math.ceil(Math.max(...ys) + pad - top);
+  // дни: от первого события до последнего
+  const { start, end } = tripRange(), t = todayKey();
+  let first = start, last = end || start;
+  edges.forEach(e => e.days.concat(e.date).forEach(d => { if (d && d < first) first = d; if (d && d > last) last = d; }));
+  if (!schDay || schDay < first || schDay > last) schDay = t >= first && t <= last ? t : first;
+  const d = schDay, at = day => stops.filter(x => x.from && x.from <= day && (!x.to || day <= x.to)).pop();
+  const cur = at(d), curK = cur ? normCity(cur.city) : (d < (stops[0].from || '') ? nodes.find(n => n.home)?.k : '');
+  const MAIN = 'var(--btn)', EARLY = '#13a89e';
+  let g1 = '', g2 = '', g3 = '';
+  const avsSvg = (ppl, x, y) => ppl.slice(0, 3).map((p, i) => `<circle cx="${(x + i * 10).toFixed(1)}" cy="${y.toFixed(1)}" r="6.5" fill="${pColor(p)}" stroke="var(--card)" stroke-width="1.5"/><text x="${(x + i * 10).toFixed(1)}" y="${(y + 2.8).toFixed(1)}" text-anchor="middle" font-size="8" font-weight="700" fill="#fff">${esc((p || '?')[0].toUpperCase())}</text>`).join('');
+  edges.forEach(e => {
+    const { a, b, g } = e, col = e.st === 'none' ? 'var(--hint)' : e.st === 'todo' ? 'var(--warn)' : e.early ? EARLY : MAIN;
+    const hot = e.date === d || e.days.includes(d), dash = e.st === 'none' ? '2 5' : e.type === 'plane' ? '7 5' : '';
+    const ic = e.st === 'none' ? '?' : (TYPES[e.type] || TYPES.other)[0];
+    if (e.back) {
+      const { vx, vy, bx, by } = g;
+      g1 += `<path d="M${(a.x + vx * 13).toFixed(1)} ${(a.y + vy * 13).toFixed(1)}L${(a.x + vx * 43).toFixed(1)} ${(a.y + vy * 43).toFixed(1)}" stroke="${col}" stroke-width="${hot ? 3.4 : 2}" stroke-linecap="round" ${dash ? `stroke-dasharray="${dash}"` : ''}/>`;
+      g2 += `<g class="sche"><circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="${hot ? 12 : 10}" fill="var(--card)" stroke="${col}" stroke-width="${hot ? 2 : 1.2}"/>
+        <text x="${bx.toFixed(1)}" y="${(by + 4).toFixed(1)}" text-anchor="middle" font-size="11">🏠</text>${e.part ? avsSvg(e.ppl, bx + 15, by - 7) : ''}</g>`;
+      return;
+    }
+    const { cx, cy } = g, [mx, my] = g.mid;
+    const sl = Math.hypot(cx - a.x, cy - a.y) || 1, sx = a.x + (cx - a.x) / sl * 12, sy = a.y + (cy - a.y) / sl * 12;
+    const tl = Math.hypot(b.x - cx, b.y - cy) || 1, tx = (b.x - cx) / tl, ty = (b.y - cy) / tl, ex = b.x - tx * 15, ey = b.y - ty * 15;
+    g1 += `<path d="M${sx.toFixed(1)} ${sy.toFixed(1)}Q${cx.toFixed(1)} ${cy.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}" fill="none" stroke="${col}" stroke-width="${hot ? 3.4 : 2}" stroke-linecap="round" ${dash ? `stroke-dasharray="${dash}"` : ''}/>
+      <path d="M${(ex + tx * 7).toFixed(1)} ${(ey + ty * 7).toFixed(1)}L${(ex - tx * 3 - ty * 5).toFixed(1)} ${(ey - ty * 3 + tx * 5).toFixed(1)}L${(ex - tx * 3 + ty * 5).toFixed(1)} ${(ey - ty * 3 - tx * 5).toFixed(1)}z" fill="${col}"/>`;
+    g2 += `<g class="sche" ${e.join ? `data-joinstop="${e.join}"` : ''}><circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="${hot ? 12 : 10}" fill="var(--card)" stroke="${col}" stroke-width="${hot ? 2 : 1.2}"/>
+      <text x="${mx.toFixed(1)}" y="${(my + 4).toFixed(1)}" text-anchor="middle" font-size="${e.st === 'none' ? 12 : 11}" ${e.st === 'none' ? 'fill="var(--hint)" font-weight="700"' : ''}>${ic}</text>${e.side ? avsSvg(e.ppl, mx + 15, my - 7) : ''}</g>`;
   });
-  const fg = groups.find(x => x.fin), fin = fg ? fg.legs : after;
-  mergeLegs(fin).forEach(t => h += legHtml(t));
-  const last = stops[stops.length - 1];
-  if (!fin.length) h += gapHtml(last.city, 'Домой', last.to, `Обратные билеты${mineMode ? ' у тебя' : ''} не добавлены. <u>Добавить</u>`);
-  h += `<div class="node home"><div class="node-h"><b style="font-size:15px">🏠 Домой${fg && someoneOut(fg) ? ': ' + esc(fg.ppl.join(', ')) : ''}</b><span class="n">${last.to ? '~' + fmtD(last.to) : ''}</span></div></div></div>`;
+  nodes.forEach(n => {
+    const on = n.k === curK, st = n.stops.find(x => x === cur) || n.stops[0], nn = n.stops.reduce((acc, x) => acc + (x.from && x.to ? daysBetween(x.from, x.to) : 0), 0);
+    const col = n.home ? 'var(--card)' : cityColor(st.city), sub = n.home ? 'дом' : nn ? nights(nn) : 'на день';
+    const lx = n.ls === 'r' ? n.x + 20 : n.ls === 'l' ? n.x - 20 : n.x, ly = n.ls === 'b' ? 26 : n.ls === 't' ? -33 : -1, anc = n.ls === 'r' ? 'start' : n.ls === 'l' ? 'end' : 'middle';
+    g3 += `<g class="${n.home ? '' : 'schn'}" ${n.home ? '' : `data-city="${st.id}"`}>${on ? `<circle class="cur" cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="17" fill="none" stroke="${n.home ? 'var(--hint)' : col}" stroke-width="3"/>` : ''}
+      <circle cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="24" fill="transparent"/>
+      <circle cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="${n.home ? 12 : 10}" fill="${col}" stroke="${n.home ? 'var(--hint)' : 'var(--card)'}" stroke-width="${n.home ? 1.2 : 3}"/>
+      ${n.home ? `<text x="${n.x.toFixed(1)}" y="${(n.y + 4.5).toFixed(1)}" text-anchor="middle" font-size="12">🏠</text>` : ''}
+      <text class="lb" x="${lx.toFixed(1)}" y="${(n.y + ly).toFixed(1)}" text-anchor="${anc}">${esc(n.city)}</text>
+      <text class="ls" x="${lx.toFixed(1)}" y="${(n.y + ly + 13).toFixed(1)}" text-anchor="${anc}">${sub}</text></g>`;
+  });
+  let h = seg;
+  if (mineMode && !trs.some(x => x.who?.includes(me)) && likeButtons()) h += `<div class="card" style="margin-top:10px"><b>✈️ У тебя пока нет билетов</b><div class="muted" style="margin:2px 0 10px">Летишь теми же рейсами, что и кто-то из компании? Отметь в одно нажатие:</div><div class="chips">${likeButtons()}</div></div>`;
+  h += `<div class="card sch" style="padding:4px 2px 0"><svg viewBox="0 ${top} ${W} ${H}" role="img" aria-label="Схема маршрута">${g1}${g2}${g3}</svg>
+    <div class="schleg">${edges.some(e => e.st !== 'none' && e.type === 'plane') ? '<span><svg viewBox="0 0 26 8"><path d="M1 4H25" stroke="currentColor" stroke-width="2" stroke-dasharray="6 4"/></svg>самолёт</span>' : ''}${edges.some(e => e.st !== 'none' && e.type !== 'plane') ? '<span><svg viewBox="0 0 26 8"><path d="M1 4H25" stroke="currentColor" stroke-width="2"/></svg>по земле и воде</span>' : ''}${edges.some(e => e.st === 'todo') ? '<span style="color:var(--warn)">● не куплено</span>' : ''}${edges.some(e => e.st === 'none') ? '<span>? нет билета</span>' : ''}<button class="chip" data-schmap>🗺 Настоящая карта</button></div></div>`;
+  // лента дней
+  let tl = '', pm = -1;
+  const moveBy = {}, markBy = {};
+  mergeLegs(trs).forEach(x => { const k = x.depart?.slice(0, 10); if (k && !moveBy[k]) moveBy[k] = (TYPES[x.type] || TYPES.other)[0]; });
+  [...list('places'), ...list('plans')].forEach(p => { if (p.day) markBy[p.day] = 1; });
+  for (let x = first, i = 0; x <= last && i < 150; x = addDays(x, 1), i++) {
+    const dd = toD(x), st = at(x);
+    if (dd.getMonth() !== pm) { pm = dd.getMonth(); tl += `<span class="tlm">${MON[pm]}</span>`; }
+    tl += `<button class="tld ${x === d ? 'on' : ''} ${x === t ? 'today' : ''} ${x < t ? 'past' : ''}" data-schday="${x}" style="--c:${st ? cityColor(st.city) : 'transparent'}"><span class="ti">${moveBy[x] || (markBy[x] ? '·' : '')}</span><b>${dd.getDate()}</b><i>${WD[dd.getDay()]}</i></button>`;
+  }
+  h += `<div class="schtl" id="schTl">${tl}</div>`;
+  // что в выбранный день
+  const dd = toD(d), lst = dayEvents(d), moved = edges.find(e => !e.back && e.date === d);
+  h += `<div class="day schd ${d === t ? 'today' : ''}"><div class="day-h"><div class="dnum"><b>${dd.getDate()}</b><span>${MON[dd.getMonth()]} ${WD[dd.getDay()]}</span></div>
+    <div class="day-city">${cur ? `<span style="color:${cityColor(cur.city)}">●</span> ${moved && moved.b.k === normCity(cur.city) ? esc(moved.a.city) + ' → ' : ''}${esc(cur.city)}` : 'В дороге'}${start ? ` <span class="muted">· день ${daysBetween(start, d) + 1}</span>` : ''}</div>
+    <button class="dadd" data-dayadd="${d}" aria-label="Добавить в этот день">＋</button></div>
+    ${lst.slice(0, 5).map(evRow).join('') || '<div class="night" style="padding-left:14px">На этот день пока ничего нет. Добавь занятие кнопкой ＋</div>'}
+    <div class="schd-f"><button class="chip link" data-goday="${d}">${lst.length > 5 ? `Ещё ${lst.length - 5}, весь день →` : 'Открыть день →'}</button>${cur ? `<button class="chip" data-city="${cur.id}">Всё про ${esc(cur.city)}</button>` : ''}</div></div>`;
   $('#tab-route').innerHTML = h;
+  const strip = $('#schTl'), sel = strip?.querySelector('.tld.on');
+  if (sel) strip.scrollLeft = sel.offsetLeft - strip.clientWidth / 2 + sel.offsetWidth / 2;
 }
 
 /* --- город (шторка) --- */
@@ -1957,7 +2277,17 @@ const EKIND = { exp:['🧾','Трата'], tr:['🤝','Перевод'], inc:['�
 const SPLITS = [['eq','Поровну'],['sh','По долям'],['ex','По суммам'],['pc','По %']];
 
 const money = () => data.meta?.money || {};
-const baseCur = () => CUR[money().base] ? money().base : 'RUB';
+// Валюты не из таблицы выше: название, значок и число знаков берём у браузера
+function curEnsure(c) {
+  if (!c || CUR[c]) return CUR[c] ? c : null;
+  try { const nf = new Intl.NumberFormat('ru', { style: 'currency', currency: c, currencyDisplay: 'narrowSymbol' });
+    const sym = nf.formatToParts(1).find(p => p.type === 'currency')?.value || c; let name = new Intl.DisplayNames(['ru'], { type: 'currency' }).of(c) || c;
+    CUR[c] = [sym.length > 4 ? c : sym, name[0].toUpperCase() + name.slice(1), nf.resolvedOptions().maximumFractionDigits ? 2 : 0]; return c;
+  } catch { return null; }
+}
+const curAll = () => { if (!curAll.done) { curAll.done = 1; [...new Set(Object.values(CC_CUR))].sort().forEach(curEnsure); } };
+const curOfStop = x => curEnsure(CUR_OF[x?.country] || CC_CUR[stopCC(x)]) || '';
+const baseCur = () => curEnsure(money().base) || 'RUB';
 const curSym = c => CUR[c]?.[0] || c || '';
 const curDec = c => CUR[c]?.[2] ?? 2;
 const num = v => { if (typeof v === 'number') return isFinite(v) ? v : 0; const n = parseFloat(String(v ?? '').replace(/[\s  ]/g, '').replace(',', '.').replace(/[^0-9.]/g, '')); return isFinite(n) ? n : 0; };
@@ -1974,13 +2304,13 @@ const defW = p => { const v = money().w?.[p]; return v == null ? 1 : +v || 0; };
 const FXK = 'trip-fx';
 let fx = (() => { try { return JSON.parse(ls.get(FXK)); } catch { return null; } })();
 async function loadFx(force) {
-  if (loadFx._busy || (!force && fx && Date.now() - fx.at < 12 * 36e5) || navigator.onLine === false) return false;
+  if (loadFx._busy || (!force && fx && fx.v === 2 && Date.now() - fx.at < 12 * 36e5) || navigator.onLine === false) return false;
   loadFx._busy = 1;
   try {
     for (const u of ['https://latest.currency-api.pages.dev/v1/currencies/usd.min.json', 'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.min.json']) {
       try { const d = await (await fetch(u)).json(), t = d?.usd; if (!(t?.rub > 0)) continue;
-        const r = { USD: 1 }; for (const c of Object.keys(CUR)) if (t[c.toLowerCase()] > 0) r[c] = t[c.toLowerCase()];
-        fx = { at: Date.now(), date: d.date || todayKey(), r }; ls.set(FXK, JSON.stringify(fx)); return true; } catch {}
+        const r = { USD: 1 }; for (const c of new Set([...Object.keys(CUR), ...Object.values(CC_CUR)])) if (t[c.toLowerCase()] > 0) r[c] = t[c.toLowerCase()];
+        fx = { v: 2, at: Date.now(), date: d.date || todayKey(), r }; ls.set(FXK, JSON.stringify(fx)); return true; } catch {}
     }
   } finally { loadFx._busy = 0; }
   return false;
@@ -2033,8 +2363,8 @@ function settle(bal) {
 // кто был в поездке в этот день и какая там валюта: по маршруту
 const stopsOn = date => stopsSorted().filter(s => s.from && s.from <= date && (s.to || s.from) >= date);
 function pplOn(date) { const ss = stopsOn(date); if (!ss.length) return people(); const set = new Set(ss.flatMap(stopPpl)); return people().filter(p => set.has(p)); }
-const curOn = date => { const ss = stopsOn(date), c = CUR_OF[ss[ss.length - 1]?.country]; return CUR[c] ? c : null; };
-const defCur = date => { const c = curOn(date) || ls.get('trip-lastcur-' + TRIP); return CUR[c] ? c : baseCur(); };
+const curOn = date => { const ss = stopsOn(date); return curOfStop(ss[ss.length - 1]) || null; };
+const defCur = date => curEnsure(curOn(date) || ls.get('trip-lastcur-' + TRIP)) || baseCur();
 const expTitle = x => x.kind === 'tr' ? `перевод ${x.payer || '?'} → ${x.recv || '?'}, ${fmtM(+x.amount || 0, x.cur || baseCur())}` : `${x.title || (x.kind === 'inc' ? 'доход' : 'трата')}, ${fmtM(+x.amount || 0, x.cur || baseCur())}`;
 
 let moneySeg = ls.get('trip-mseg') || 'debts', mDeals = [];
@@ -2152,9 +2482,9 @@ async function moneyExport() {
 }
 function openMoneySet() {
   const base = baseCur(), m = money(), W = m.w || {};
-  const used = [...new Set([...expList().map(e => e.cur), ...stopsSorted().map(s => CUR_OF[s.country])].filter(c => CUR[c] && c !== base))];
+  const used = [...new Set([...expList().map(e => e.cur), ...stopsSorted().map(curOfStop)].filter(c => curEnsure(c) && c !== base))];
   openSheet(`<form id="mSetForm" autocomplete="off"><h2>⚙️ Настройки расходов</h2>
-    <label class="f"><span>В какой валюте считаем долги</span><select name="base">${Object.entries(CUR).map(([c, [s, n]]) => `<option value="${c}" ${c === base ? 'selected' : ''}>${esc(n)} · ${esc(s)}</option>`).join('')}</select></label>
+    <label class="f"><span>В какой валюте считаем долги</span><select name="base">${(curAll(), Object.entries(CUR)).sort((x, y) => x[1][1].localeCompare(y[1][1], 'ru')).map(([c, [s, n]]) => `<option value="${c}" ${c === base ? 'selected' : ''}>${esc(n)} · ${esc(s)}</option>`).join('')}</select></label>
     ${used.length ? `<div class="h2">Курсы</div><div class="muted mnote">${fx ? `Курс подставляется сам, по данным на ${fmtD(fx.date)}.` : 'Курсы подгрузятся, когда появится интернет.'} Меняли деньги по другому курсу? Впиши свой: он будет подставляться в новые траты.</div>
       <div class="sec">${used.map(c => { const mr = marketRate(c), u = rateUnit(+m.rates?.[c] || mr || 1);
         return `<label class="mrate"><span class="ru">${fmtN(u)} ${esc(curSym(c))} =</span><input name="r_${c}" data-u="${u}" inputmode="decimal" placeholder="${mr ? sig(mr * u) : 'курс'}" value="${m.rates?.[c] ? inpN(m.rates[c] * u, 4) : ''}"><span>${esc(curSym(base))}</span></label>`; }).join('')}</div>
@@ -2184,7 +2514,7 @@ function moneySetSave(f) {
 /* --- форма траты, перевода, дохода --- */
 let exf = null;
 const exNames = () => [...new Set([...people(), ...exf.ppl, exf.payer, exf.recv].filter(Boolean))];
-function exCurs() { const l = [...new Set([baseCur(), ...stopsSorted().map(s => CUR_OF[s.country]), ls.get('trip-lastcur-' + TRIP)].filter(c => CUR[c]))].slice(0, 6); if (!l.includes(exf.cur)) l.push(exf.cur); return l; }
+function exCurs() { const l = [...new Set([baseCur(), ...stopsSorted().map(curOfStop), ls.get('trip-lastcur-' + TRIP)].filter(curEnsure))].slice(0, 6); if (!l.includes(exf.cur)) l.push(exf.cur); return l; }
 const exW = p => { const v = exf.parts[p]; return v == null || v === '' ? (exf.split === 'sh' ? defW(p) : 0) : num(v); };
 const exTol = () => 0.5 / 10 ** curDec(exf.cur) + 1e-9;
 function openExpense(id, preset = {}) {
@@ -2192,7 +2522,7 @@ function openExpense(id, preset = {}) {
   if (!id && people().length < 2) { toast('Сначала добавь участников'); return openMe(false); }
   const src = old || preset, date = src.date || todayKey(), base = baseCur(), kind = src.kind || 'exp';
   const hasW = people().some(p => defW(p) !== 1);
-  const st = { id: id || null, kind, amount: src.amount ? inpN(+src.amount, 2) : '', cur: CUR[src.cur] ? src.cur : kind === 'tr' ? base : defCur(date), rate: null, manual: !!old,
+  const st = { id: id || null, kind, amount: src.amount ? inpN(+src.amount, 2) : '', cur: curEnsure(src.cur) ? src.cur : kind === 'tr' ? base : defCur(date), rate: null, manual: !!old,
     title: src.title || '', cat: src.cat || '', catAuto: !old, payer: src.payer || (people().includes(me) ? me : people()[0]) || '', recv: src.recv || '',
     ppl: src.ppl ? [...src.ppl] : pplOn(date), split: src.split || (hasW && !old ? 'sh' : 'eq'), parts: {}, date, note: src.note || '', files: { ...(src.files || {}) }, rm: [], picked: [],
     more: !!(src.note || Object.keys(src.files || {}).length), touched: !!src.ppl, curTouched: !!src.cur, upd: old?.updatedAt, updBy: old?.updatedBy };
@@ -2233,7 +2563,7 @@ function exConvHtml() {
   return `<div class="mconv"><span>Это</span><input id="exBase" inputmode="decimal" placeholder="сколько в ${esc(curSym(base))}?" value="${A && r ? inpN(A * r, curDec(base)) : ''}"><b>${esc(curSym(base))}</b></div><div class="hint-s" id="exRateTxt" style="margin:-2px 2px 4px">${esc(exRateHint())}</div>`;
 }
 function exHtml() {
-  const k = exf.kind, P = exNames(), today = todayKey(), curs = exCurs(), rest = Object.keys(CUR).filter(c => !curs.includes(c));
+  const k = exf.kind, P = exNames(), today = todayKey(), curs = exCurs(), rest = (curAll(), Object.keys(CUR)).filter(c => !curs.includes(c)).sort((x, y) => CUR[x][1].localeCompare(CUR[y][1], 'ru'));
   const who = (attr, on) => `<div class="pp mpp">${P.map(p => `<button type="button" class="${on(p) ? 'on' : ''}" data-${attr}="${esc(p)}">${av(p)}${esc(p)}</button>`).join('')}</div>`;
   const fl = Object.entries(exf.files).filter(([f]) => !exf.rm.includes(f)), allOn = P.every(p => exf.ppl.includes(p));
   let h = `<form id="expForm" autocomplete="off" novalidate>
@@ -2273,7 +2603,7 @@ function exLive() {
   const hint = $('#exHint'); if (hint) hint.innerHTML = exHintHtml();
   const { out } = exShareCalc(); document.querySelectorAll('#expForm [data-exres]').forEach(el => { el.textContent = fmtM(out[exf.ppl[+el.dataset.exres]] || 0, exf.cur); });
 }
-function exSetCur(c) { if (!CUR[c]) return; exSync(); exf.cur = c; exf.curTouched = true; exf.rate = tripRate(c); exf.manual = false; exPaint(); }
+function exSetCur(c) { if (!curEnsure(c)) return; exSync(); exf.cur = c; exf.curTouched = true; exf.rate = tripRate(c); exf.manual = false; exPaint(); }
 function exSetDate(d) {
   exSync(); exf.date = d || todayKey();
   if (!exf.id && exf.kind !== 'tr') { if (!exf.touched) exf.ppl = pplOn(exf.date); if (!exf.curTouched) { const c = defCur(exf.date); if (c !== exf.cur) { exf.cur = c; exf.rate = tripRate(c); exf.manual = false; } } }
@@ -3058,6 +3388,9 @@ document.addEventListener('click', e => {
   if (moneyClick(e, T)) return;
   if (notifyClick(e, T)) return;
   if (planClick(e, T)) return;
+  { const sd = T.closest('[data-schday]'); if (sd) { schDay = sd.dataset.schday; haptic(); render(); return; }
+    const gd = T.closest('[data-goday]'); if (gd) { renderDays._s = 1; go('days'); const dk = gd.dataset.goday; setTimeout(() => document.getElementById('day-' + dk)?.scrollIntoView({ block: 'start' }), 80); return; }
+    if (T.closest('[data-schmap]')) { placesView = 'map'; go('places'); return; } }
   const a = T.closest('a.ext');
   if (a) { e.stopPropagation(); if (inTG) { e.preventDefault(); const u = a.href; /^https:\/\/t\.me\//.test(u) ? tg.openTelegramLink(u) : tg.openLink(u); } return; }
   if (T.closest('a[href^="tel:"]')) { e.stopPropagation(); return; }
