@@ -1042,8 +1042,16 @@ const stopCC = x => String(x?.cc || ccOf(x?.country) || '').toUpperCase();
 /* Поиск места по названию. Правила сервиса: не чаще запроса в секунду и не «на каждую букву», поэтому ищем один раз
    на город и запоминаем ответ на устройстве; найденное для остановок маршрута дописываем в поездку, чтобы было у всех. */
 let geoMem, geoChain = Promise.resolve();
-try { geoMem = JSON.parse(ls.get('trip-geo2')) || {}; } catch { geoMem = {}; }
+try { geoMem = JSON.parse(ls.get('trip-geo3')) || {}; } catch { geoMem = {}; }
 const geoBusy = new Map(), geoKey = (city, country) => String(country || '').trim().toLowerCase() + '|' + normCity(city);
+async function geoAsk(q) {
+  const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&addressdetails=1&accept-language=ru&q=' + encodeURIComponent(q));
+  if (!r.ok) throw 0;
+  // первое по значимости место «с карты»: город, остров, область, озеро, бухта, гора, достопримечательность; кафе, отели и улицы пропускаем
+  const x = (await r.json()).find(y => /^(place|boundary|natural|water|waterway|tourism|leisure|historic|mountain_pass)$/.test(y.category) && !/hotel|hostel|guest_house|apartment|motel|boatyard/.test(y.type));
+  const ad = x?.address || {};
+  return x ? { lat: +(+x.lat).toFixed(4), lng: +(+x.lon).toFixed(4), cc: TERR[ad['ISO3166-2-lvl3']] || TERR[ad['ISO3166-2-lvl4']] || String(ad.country_code || '').toUpperCase() } : 0;
+}
 function geoFind(city, country) {
   const k = geoKey(city, country), name = cityOfPt(city).replace(/\(.*?\)/g, '').trim();
   if (!name) return Promise.resolve(null);
@@ -1052,13 +1060,10 @@ function geoFind(city, country) {
   if (navigator.onLine === false) return Promise.resolve(null);
   const p = new Promise(done => { geoChain = geoChain.then(async () => {
     try {
-      const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&addressdetails=1&accept-language=ru&q=' + encodeURIComponent(name + (country ? ', ' + country : '')));
-      if (!r.ok) throw 0;
-      // первое по значимости место «с карты»: город, остров, область, озеро, бухта, гора, достопримечательность; кафе, отели и улицы пропускаем
-      const x = (await r.json()).find(y => /^(place|boundary|natural|water|waterway|tourism|leisure|historic|mountain_pass)$/.test(y.category) && !/hotel|hostel|guest_house|apartment|motel|boatyard/.test(y.type));
-      const ad = x?.address || {};
-      geoMem[k] = x ? { lat: +(+x.lat).toFixed(4), lng: +(+x.lon).toFixed(4), cc: TERR[ad['ISO3166-2-lvl3']] || TERR[ad['ISO3166-2-lvl4']] || String(ad.country_code || '').toUpperCase() } : 0;
-      ls.set('trip-geo2', JSON.stringify(geoMem));
+      let g = await geoAsk(name + (country ? ', ' + country : ''));
+      // в этой стране такого нет: страна могла остаться от прежнего названия или достаться от соседнего города, ищем по одному названию
+      if (!g && country) { await new Promise(res => setTimeout(res, 1100)); g = await geoAsk(name); }
+      geoMem[k] = g; ls.set('trip-geo3', JSON.stringify(geoMem));
     } catch { /* нет сети или сервис занят: попробуем в следующий раз */ }
     geoBusy.delete(k); done(geoMem[k] || null);
     await new Promise(res => setTimeout(res, 1100));
@@ -1074,7 +1079,9 @@ function geoEnrich() {
     geoTried.add(st.id + '|' + st.city + '|' + (st.country || ''));
     geoFind(st.city, st.country).then(g => { const cur = data.stops?.[st.id];
       if (!g || !cur || cur.lat != null || cur.city !== st.city) return;
-      const add = clean({ lat: g.lat, lng: g.lng, cc: g.cc || cur.cc, country: cur.country || ccName(g.cc) });
+      // страны не было или место нашлось в другой (город переименовали, вылазка за границу): берём страну найденного места
+      const hint = ccOf(cur.country), country = !cur.country || (hint && g.cc && hint !== g.cc) ? ccName(g.cc) || cur.country : cur.country;
+      const add = clean({ lat: g.lat, lng: g.lng, cc: g.cc || cur.cc, country });
       // пишем по одному полю, чтобы не затереть правку, которую в эту секунду делает кто-то другой
       if (mode === 'fb') Object.entries(add).forEach(([f, v]) => { if (cur[f] !== v) fbWrite(`stops/${st.id}/${f}`, v); });
       else { data.stops[st.id] = { ...cur, ...add }; saveCache(); render(); } });
