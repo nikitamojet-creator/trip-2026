@@ -171,6 +171,7 @@ sup{font-size:10px;color:var(--warn);font-weight:700}
 .place h3,.stay h3{margin:0;font-size:16px}
 .ck{width:24px;height:24px;border-radius:8px;border:2px solid var(--line);background:none;display:grid;place-items:center;font-size:14px;color:#fff;flex:none;padding:0}
 .ck.on{background:var(--ok);border-color:var(--ok)}
+.mapback{display:flex;align-items:center;justify-content:center;gap:6px;width:100%;border:0;border-radius:12px;padding:11px;margin-bottom:10px;font-size:14.5px;font-weight:600;background:color-mix(in srgb,var(--btn) 14%,var(--card));color:var(--btn);box-shadow:var(--shadow)}
 #map{height:calc(100dvh - 330px);min-height:320px;border-radius:var(--r);overflow:hidden;position:relative;z-index:0;box-shadow:var(--shadow)}
 .pin{font-size:22px;line-height:1;filter:drop-shadow(0 1px 2px rgba(0,0,0,.45))}
 .arrow{color:#ff4f8b;font-size:18px;font-weight:900;line-height:1;text-shadow:0 0 3px #fff}
@@ -948,7 +949,7 @@ async function initStore() {
 
 /* ---------------- стартовый экран: мои поездки ---------------- */
 function renderHome(msg) {
-  document.body.classList.add('homing'); tg?.BackButton?.hide?.();
+  document.body.classList.add('homing'); mapBack = null; tg?.BackButton?.hide?.();
   const l = knownTrips();
   const h = $('#home'); h.hidden = false;
   h.innerHTML = `<div class="hh"><div class="lg">🧭</div><h1>Путеводитель для поездки</h1><p>Маршрут, билеты, жильё и заметки всей компании в одном месте. Каждый видит своё и может дополнять.</p></div>
@@ -1179,7 +1180,7 @@ function homeGroups(stops, home, after) {
 }
 
 /* ---------------- rendering ---------------- */
-let tab = ls.get('trip-tab') || 'route', bookSeg = 'tickets', placesView = 'list', placeCity = '', notesSeg = 'notes', noteCity = '';
+let tab = ls.get('trip-tab') || 'route', bookSeg = 'tickets', placesView = 'list', placeCity = '', notesSeg = 'notes', noteCity = '', mapBack = null;   // mapBack: на карту пришли из схемы, помним, какой вид «Мест» вернуть
 
 function render() {
   renderHeader();
@@ -2696,7 +2697,7 @@ document.addEventListener('change', e => { if (exf && e.target.closest?.('#expFo
 function renderPlaces() {
   const all = list('places');
   const cities = cityNames();
-  $('#placesTop').innerHTML = `<div class="seg"><button data-pview="list" class="${placesView === 'list' ? 'on' : ''}">☰ Список</button><button data-pview="map" class="${placesView === 'map' ? 'on' : ''}">🗺 Карта маршрута</button></div>
+  $('#placesTop').innerHTML = `${mapBack && placesView === 'map' ? '<button class="mapback" data-mapback>← Назад к схеме</button>' : ''}<div class="seg"><button data-pview="list" class="${placesView === 'list' ? 'on' : ''}">☰ Список</button><button data-pview="map" class="${placesView === 'map' ? 'on' : ''}">🗺 Карта маршрута</button></div>
     ${placesView === 'list' ? `<div class="hscroll"><button class="chip ${!placeCity ? 'on' : ''}" data-pcity="">Все</button>${cities.map(c => `<button class="chip ${placeCity === c ? 'on' : ''}" data-pcity="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : ''}`;
   $('#mapBox').style.display = placesView === 'map' ? '' : 'none';
   if (placesView === 'map') { $('#placesList').innerHTML = ''; return renderMap(); }
@@ -2804,7 +2805,7 @@ function closeSheet() {
   sh.style.transform = ''; sh.classList.remove('open', 'dragging'); bg.classList.remove('open'); bg.style.opacity = '';
   setTimeout(() => { if (!sh.classList.contains('open')) bg.style.display = 'none'; }, 280);
   lockScroll(false);
-  if (inTG) tg.BackButton.hide();
+  if (inTG && !mapBackOn()) tg.BackButton.hide();
 }
 // закрытие жестом, фоном или кнопкой «назад»: если есть несохранённое, сначала спросим
 function dismissSheet() {
@@ -2813,7 +2814,7 @@ function dismissSheet() {
   if (sheetDirty) return confirmBox('Закрыть без сохранения?', ok => ok && closeSheet());
   closeSheet();
 }
-if (inTG) tg.BackButton.onClick(() => fv ? fvClose() : dismissSheet());
+if (inTG) tg.BackButton.onClick(() => fv ? fvClose() : !$('#sheet').classList.contains('open') && mapBackOn() ? mapBackGo() : dismissSheet());
 $('#sheetBg').onclick = dismissSheet;
 $('#sheetIn').addEventListener('input', e => { if (!sheetGuard && e.target.closest('form')) sheetDirty = true; });
 (() => {   // потянуть шторку вниз, чтобы закрыть
@@ -3258,7 +3259,7 @@ function fvClose(keepBack) {
   try { c.doc?.destroy(); } catch {}
   setTimeout(() => [c.url, ...c.urls].forEach(u => u && URL.revokeObjectURL(u)), 60000); // скачивание могло ещё не закончиться
   const el = $('#fv'); el.classList.remove('open'); el.innerHTML = '';
-  if (inTG && !keepBack && !$('#sheet').classList.contains('open')) tg.BackButton.hide();
+  if (inTG && !keepBack && !$('#sheet').classList.contains('open') && !mapBackOn()) tg.BackButton.hide();
 }
 function fvClick(e, T) {
   if (!fv || !T.closest('#fv')) return false;
@@ -3382,7 +3383,11 @@ function addMenu() {
 }
 
 /* ---------------- events ---------------- */
-function go(t) { lockY = 0; tab = t; ls.set('trip-tab', t); window.scrollTo(0, 0); haptic('soft'); render(); }
+function go(t) { if (mapBack && t !== 'places') { placesView = mapBack.pv; mapBackDrop(); } lockY = 0; tab = t; ls.set('trip-tab', t); window.scrollTo(0, 0); haptic('soft'); render(); }
+// Настоящая карта, открытая из схемы: кнопка над картой и «назад» в Telegram возвращают к схеме
+const mapBackOn = () => !!mapBack && tab === 'places' && placesView === 'map';
+function mapBackDrop() { if (!mapBack) return; mapBack = null; if (inTG && !fv && !$('#sheet').classList.contains('open')) tg.BackButton.hide(); }
+function mapBackGo() { if (mapBack) go('route'); }
 document.addEventListener('click', e => {
   const T = e.target;
   if (fvClick(e, T)) return;
@@ -3397,7 +3402,8 @@ document.addEventListener('click', e => {
   if (planClick(e, T)) return;
   { const sd = T.closest('[data-schday]'); if (sd) { schDay = sd.dataset.schday; haptic(); render(); return; }
     const gd = T.closest('[data-goday]'); if (gd) { renderDays._s = 1; go('days'); const dk = gd.dataset.goday; setTimeout(() => document.getElementById('day-' + dk)?.scrollIntoView({ block: 'start' }), 80); return; }
-    if (T.closest('[data-schmap]')) { placesView = 'map'; go('places'); return; } }
+    if (T.closest('[data-schmap]')) { const pv = placesView; placesView = 'map'; go('places'); mapBack = { pv }; renderPlaces(); if (inTG) tg.BackButton.show(); return; }
+    if (T.closest('[data-mapback]')) { mapBackGo(); return; } }
   const a = T.closest('a.ext');
   if (a) { e.stopPropagation(); if (inTG) { e.preventDefault(); const u = a.href; /^https:\/\/t\.me\//.test(u) ? tg.openTelegramLink(u) : tg.openLink(u); } return; }
   if (T.closest('a[href^="tel:"]')) { e.stopPropagation(); return; }
@@ -3462,7 +3468,7 @@ document.addEventListener('click', e => {
   const gt = T.closest('[data-go]'); if (gt) { const [t, s] = gt.dataset.go.split(':'); if (s) bookSeg = s; if (t === 'notes') notesSeg = 'notes'; go(t); return; }
   const v = T.closest('[data-view]'); if (v) { if (pend.size && v.dataset.view !== view) return toast('Сначала сохрани или отмени отметки в сводке'); view = v.dataset.view; ls.set('trip-view', view); haptic(); render(); return; }
   const bs = T.closest('[data-bseg]'); if (bs) { bookSeg = bs.dataset.bseg; bookOpen = null; renderBook(); return; }
-  const pv = T.closest('[data-pview]'); if (pv) { placesView = pv.dataset.pview; render(); return; }
+  const pv = T.closest('[data-pview]'); if (pv) { placesView = pv.dataset.pview; mapBackDrop(); render(); return; }
   const pc = T.closest('[data-pcity]'); if (pc) { placeCity = pc.dataset.pcity; renderPlaces(); return; }
   const ns = T.closest('[data-nseg]'); if (ns) { notesSeg = ns.dataset.nseg; renderNotes(); return; }
   const nc = T.closest('[data-ncity]'); if (nc) { noteCity = nc.dataset.ncity; renderNotes(); return; }
