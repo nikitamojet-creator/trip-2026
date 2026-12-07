@@ -706,7 +706,7 @@ const author = () => me || tg?.initDataUnsafe?.user?.first_name || '';
 
 /* ---------------- schemas ---------------- */
 const TYPES = { plane:['✈️','Самолёт'], train:['🚆','Поезд'], ferry:['⛴️','Паром'], bus:['🚌','Автобус'], transfer:['🚐','Трансфер'], other:['🚕','Другое'] };
-const CATS = { see:['🏛','Посмотреть'], food:['🍜','Еда'], beach:['🏖','Пляж'], active:['🤿','Активность'], shop:['🛍','Шоппинг'], night:['🍹','Вечер'], other:['📍','Другое'] };
+const CATS = { see:['🏛','Посмотреть'], food:['🍜','Еда'], night:['🍹','Бар'], beach:['🏖','Пляж'], active:['🤿','Активность'], shop:['🛍','Шоппинг'], other:['📍','Другое'] };   // night: раньше назывался «Вечер»
 const STATUS = { booked:'✅ Забронировано', todo:'🔎 Нужно забронировать' };
 const PAID = { paid:'Оплачено', part:'Частично', onsite:'Оплата на месте', none:'Не оплачено' };
 const FLAGS = { 'Казахстан':'🇰🇿','Таиланд':'🇹🇭','Индонезия':'🇮🇩','Вьетнам':'🇻🇳','Малайзия':'🇲🇾','Россия':'🇷🇺','Камбоджа':'🇰🇭','Лаос':'🇱🇦','Сингапур':'🇸🇬','Филиппины':'🇵🇭','Шри-Ланка':'🇱🇰','Китай':'🇨🇳','Япония':'🇯🇵' };
@@ -782,17 +782,17 @@ const pendingCount = () => Object.keys(pq()).length;
 
 async function put(sec, id, item) {
   item = clean({ ...item, updatedAt: Date.now(), updatedBy: author() || undefined });
-  logItem(sec, id, data[sec]?.[id], item);
+  logItem(sec, id, data[sec]?.[id], item); sheetPoke();
   if (mode === 'fb') return fbWrite(`${sec}/${id}`, item);
   (data[sec] ||= {})[id] = item; saveCache(); render();
 }
 async function del(sec, id) {
-  logItem(sec, id, data[sec]?.[id], null);
+  logItem(sec, id, data[sec]?.[id], null); sheetPoke();
   if (mode === 'fb') return fbWrite(`${sec}/${id}`, null);
   delete data[sec]?.[id]; saveCache(); render();
 }
 async function putMeta(meta) {
-  logItem('meta', 'meta', data.meta, clean(meta));
+  logItem('meta', 'meta', data.meta, clean(meta)); sheetPoke();
   if (mode === 'fb') return fbWrite('meta', clean(meta));
   data.meta = meta; saveCache(); render();
 }
@@ -1738,11 +1738,14 @@ let logList = [], logN = 60, logF = '';
 const LOGF = [['', 'Все'], ['route', 'Маршрут'], ['transport', 'Билеты'], ['stays', 'Жильё'], ['expenses', 'Расходы'], ['other', 'Остальное']];
 const logMatch = e => !logF || (logF === 'route' ? e.kind === 'route' || e.kind === 'leave' || e.items.some(i => i.sec === 'stops')
   : logF === 'other' ? e.items.some(i => !['stops', 'stays', 'transport', 'expenses'].includes(i.sec)) : e.items.some(i => i.sec === logF));
-async function openLog(more) {
+async function openLog(more) {   // more: true = «показать ещё»; 'back' = вернулись из записи или обновляем экран (сколько было загружено, столько и остаётся)
   if (!more) { logN = 60; ls.set('trip-logseen-' + TRIP, Date.now()); logNew = 0; render(); }
-  if (!more) openSheet(`<h2>🕘 История изменений</h2><div class="empty">Загружаю…</div>`);
+  let y = 0;
+  if (more !== true) { y = openSheet(`<h2>🕘 История изменений</h2><div class="empty">Загружаю…</div>`, { key: 'log', reopen: () => openLog('back') });
+    if (more === 'back') { paintLog(); $('#sheetIn').scrollTop = y; } }
   logList = await loadLog(logN);
-  paintLog();
+  if (sheetCur?.key !== 'log') return;   // пока грузилось, открыли другое
+  paintLog(); if (y) $('#sheetIn').scrollTop = y;
 }
 function paintLog() {
   const box = $('#sheetIn'); if (!box) return;
@@ -2093,7 +2096,7 @@ function renderSchema(seg) {
 
 /* --- город (шторка) --- */
 function openCity(id) {
-  const s0 = data.stops?.[id]; if (!s0) return; const s = { ...s0, id };
+  const s0 = data.stops?.[id]; if (!s0) return false; const s = { ...s0, id };
   const i = stopsSorted().findIndex(x => x.id === id), c = CCOL[i % CCOL.length];
   const legs = legsByStop(list('transport').filter(visible)).by[id] || [];
   const stays = list('stays').filter(x => stayInStop(x, s) && visible(x));
@@ -2108,7 +2111,7 @@ function openCity(id) {
   h += `<div class="h2">Места <button data-add="places" data-city-preset="${esc(s.city)}">＋ добавить</button></div><div class="sec">${places.map(p => `<div class="ev" data-edit="places:${p.id}"><div class="ic">${(CATS[p.cat] || CATS.other)[0]}</div><div class="grow">${esc(p.name)}${p.day ? `<div class="muted">${fmtDW(p.day)} ${esc(p.time || '')}</div>` : ''}</div></div>`).join('') || `<div class="ev muted" data-add="places" data-city-preset="${esc(s.city)}">Что хочется посмотреть? Добавить</div>`}</div>`;
   h += `<div class="h2">Советы и ссылки про ${esc(s.city)}</div><div class="muted" style="margin:-4px 4px 8px">Общая стена компании: всё полезное про этот город</div>${composerHtml(s.city)}${notes.map(noteCard).join('')}`;
   h += `<div class="actions"><button class="btn" data-edit="stops:${id}">✎ Изменить город</button></div>`;
-  openSheet(h);
+  openSheet(h, { key: 'city:' + id, reopen: () => openCity(id) });
 }
 
 /* --- по дням --- */
@@ -2464,7 +2467,7 @@ function openPerson(p) {
       ${c.given[p] ? line('Отдано переводами', '+' + fmtM(c.given[p])) : ''}${c.got[p] ? line('Получено переводами', fmtM(-c.got[p])) : ''}
       ${line(s === 'pos' ? 'Итого должны вернуть' : s === 'neg' ? 'Итого нужно отдать' : 'Итого: в расчёте', `<span class="${s ? 'c' + s : ''}">${fmtM(Math.abs(b))}</span>`, 'tot')}</div>
     <div class="muted mnote">Считаем так: сколько человек оплатил сам, минус его доля в общих тратах. Переводы и общие доходы тоже учтены.</div>
-    <div class="h2">Из чего сложилось</div>${rows ? `<div class="sec">${rows}</div>` : '<div class="empty">Записей нет</div>'}`);
+    <div class="h2">Из чего сложилось</div>${rows ? `<div class="sec">${rows}</div>` : '<div class="empty">Записей нет</div>'}`, { key: 'person:' + p, reopen: () => openPerson(p) });
 }
 function moneyText() {
   const c = moneyCalc(), deals = settle(c.bal), ps = c.names.filter(p => c.net[p] || c.paid[p]);
@@ -2781,8 +2784,12 @@ function renderNotes() {
 }
 
 /* ---------------- sheets & forms ---------------- */
-let cityOpen = null;
 let sheetGuard = null, sheetDirty = false, locked = false, lockY = 0;
+/* Шторка в шторке. «Экран» (город, история, профиль, человек в расходах) открывается с ключом и умеет открыть себя заново.
+   Ушли с экрана в форму: он ложится в sheetBack, и после «Отмена», «Сохранить», свайпа вниз или «назад» возвращаемся на него,
+   а не на страницу под шторкой. Правка данных при открытом экране перерисовывает его (sheetPoke). */
+let sheetOn = false, sheetCur = null, sheetBack = [], sheetY = 0, sheetT = 0;
+function sheetPoke() { if (!sheetOn) return; clearTimeout(sheetT); sheetT = setTimeout(() => { if (sheetOn && sheetCur && sheetCur.fn() === false) closeSheet(); }, 300); }
 // пока открыта шторка, страница под ней не листается
 function lockScroll(on) {
   if (on === locked) return; locked = on;
@@ -2792,16 +2799,27 @@ function lockScroll(on) {
 }
 function openSheet(html, o = {}) {
   const sh = $('#sheet'), inn = $('#sheetIn'), bg = $('#sheetBg');
+  const same = sheetOn && !!o.key && sheetCur?.key === o.key;   // экран перерисовывает сам себя: прокрутка остаётся на месте
+  const y = same ? inn.scrollTop : sheetY; sheetY = 0;
+  if (sheetOn && sheetCur && !same) sheetBack.push({ ...sheetCur, y: inn.scrollTop });
+  if (!sheetOn) sheetBack = [];
+  sheetCur = o.key ? { key: o.key, fn: o.reopen } : null; sheetOn = true;
   sheetGuard = o.guard || null; sheetDirty = false; exf = null; nf = null;
-  inn.innerHTML = html; inn.scrollTop = 0; $('#sheetFoot').innerHTML = o.foot || '';
+  inn.innerHTML = html; inn.scrollTop = y; $('#sheetFoot').innerHTML = o.foot || '';
   sh.style.transform = ''; sh.classList.remove('dragging'); bg.style.opacity = ''; bg.style.display = 'block';
   lockScroll(true);
-  setTimeout(() => { sh.classList.add('open'); bg.classList.add('open'); }, 20);
+  setTimeout(() => { if (sheetOn) { sh.classList.add('open'); bg.classList.add('open'); } }, 20);
   if (inTG) tg.BackButton.show();
+  return y;
 }
 function closeSheet() {
+  ed = null;
+  while (sheetBack.length) {   // пришли с другого экрана шторки: возвращаемся на него (если он ещё существует)
+    const p = sheetBack.pop(); sheetCur = null; sheetY = p.y;
+    if (p.fn() !== false) return; }
   const sh = $('#sheet'), bg = $('#sheetBg');
-  cityOpen = null; sheetGuard = null; sheetDirty = false; ed = null; exf = null; nf = null;
+  sheetOn = false; sheetCur = null; sheetY = 0; clearTimeout(sheetT);
+  sheetGuard = null; sheetDirty = false; exf = null; nf = null;
   sh.style.transform = ''; sh.classList.remove('open', 'dragging'); bg.classList.remove('open'); bg.style.opacity = '';
   setTimeout(() => { if (!sh.classList.contains('open')) bg.style.display = 'none'; }, 280);
   lockScroll(false);
@@ -3352,7 +3370,7 @@ function openMe(first) {
     <div class="sec"><div class="ev" data-meta><div class="ic">✈️</div><div class="grow">${esc(m.title || 'Поездка')}<div class="muted">${fmtD(m.start)} → ${fmtD(m.end)} · ${esc(people().join(', '))}</div></div>✎</div></div>
     <div class="h2">Данные</div>
     <div class="muted" style="margin:0 4px 8px">${mode === 'fb' ? `Общая база · ${online ? 'онлайн' : 'офлайн'}` : 'Только в этом браузере'}</div>
-    <div class="btns"><button class="chip" id="exp">⬇️ Скачать копию</button><button class="chip" id="expCopy">📋 Копировать JSON</button><label class="chip">⬆️ Загрузить<input type="file" id="imp" accept=".json,application/json" hidden></label></div>`}`);
+    <div class="btns"><button class="chip" id="exp">⬇️ Скачать копию</button><button class="chip" id="expCopy">📋 Копировать JSON</button><label class="chip">⬆️ Загрузить<input type="file" id="imp" accept=".json,application/json" hidden></label></div>`}`, { key: 'me', reopen: () => openMe(first) });
 }
 function setMe(p, silent) {
   me = p; ls.set(ME_KEY, p); pend.clear(); nRename();
@@ -3394,7 +3412,7 @@ document.addEventListener('click', e => {
   const fg = T.closest('[data-forget]'); if (fg) { e.stopPropagation(); forgetTrip(fg.dataset.forget); renderHome(); return; }
   const op = T.closest('[data-open]'); if (op) { goTrip(op.dataset.open); return; }
   if (T.closest('[data-newtrip]')) { openNewTrip(); return; }
-  if (T.closest('[data-invite]')) { closeSheet(); setTimeout(openInvite, 250); return; }
+  if (T.closest('[data-invite]')) { openInvite(); return; }
   if (T.closest('[data-home]')) { goTrip(''); return; }
   if (T.closest('[data-openme]')) { e.preventDefault(); closeSheet(); setTimeout(() => openMe(false), 250); return; }
   if (moneyClick(e, T)) return;
@@ -3417,12 +3435,12 @@ document.addEventListener('click', e => {
     if (!isMineMode() && tState(r) === 'part' && !pend.has('t|' + rowKey(r)) && !T.closest('.sx')) { if (openRow !== i) { openRow = i; render(); } haptic('soft'); toast('Билет не у всех: отметь ниже, у кого он есть'); return; }
     stage('t', r); return; }
   const stg = T.closest('[data-st]'); if (stg) { e.stopPropagation(); const r = sumRows[+stg.dataset.st]; if (r) stage('s', r); return; }
-  if (T.closest('[data-log]')) { e.preventDefault(); closeSheet(); setTimeout(() => openLog(), 260); return; }
+  if (T.closest('[data-log]')) { e.preventDefault(); openLog(); return; }
   const lfb = T.closest('[data-logf]'); if (lfb) { logF = lfb.dataset.logf; paintLog(); return; }
   if (T.closest('[data-logmore]')) { logN += 60; openLog(true); return; }
   const lu = T.closest('[data-logundo]'); if (lu) { logUndo(lu.dataset.logundo); return; }
   const lo = T.closest('[data-logopen]'); if (lo) { const [sec, id] = lo.dataset.logopen.split('|');
-    if (sec === 'meta') return openMetaForm(); if (sec === 'expenses') return openExpense(id); if (sec === 'plans') return openPlan(id); if (sec === 'stops') { cityOpen = id; return openCity(id); }
+    if (sec === 'meta') return openMetaForm(); if (sec === 'expenses') return openExpense(id); if (sec === 'plans') return openPlan(id); if (sec === 'stops') return openCity(id);
     if (sec === 'options') { const o = data.options?.[id]; if (o) { const [ps, pid] = o.parent.split(':'); return openForm(ps, pid); } }
     return openForm(sec, id); }
   const re = T.closest('[data-reded]'); if (re) { e.preventDefault(); openRouteEd({ focus: re.dataset.reded || undefined }); return; }
@@ -3456,7 +3474,7 @@ document.addEventListener('click', e => {
   const al = T.closest('[data-addleg]'); if (al) { const [from, to, date] = al.dataset.addleg.split('|'); openForm('transport', null, { from, to, depart: date, status: 'booked', who: me && view === 'mine' ? [me] : [] }); return; }
   const rw = T.closest('[data-row]'); if (rw && !T.closest('button,a,input,form')) { const i = +rw.dataset.row; openRow = openRow === i ? null : i; haptic('soft'); renderRoute(); return; }
   const ed = T.closest('[data-edit]'); if (ed) { e.preventDefault(); const [sec, id] = ed.dataset.edit.split(':'); map?.closePopup(); openForm(sec, id); return; }
-  const ct = T.closest('[data-city]'); if (ct) { e.preventDefault(); map?.closePopup(); cityOpen = ct.dataset.city; openCity(ct.dataset.city); return; }
+  const ct = T.closest('[data-city]'); if (ct) { e.preventDefault(); map?.closePopup(); openCity(ct.dataset.city); return; }
   const ad = T.closest('[data-add]'); if (ad) { const sec = ad.dataset.add; const preset = {};
     if (ad.dataset.cityPreset) preset.city = ad.dataset.cityPreset;
     if (sec === 'transport' && me && view === 'mine') preset.who = [me];
@@ -3484,7 +3502,6 @@ document.addEventListener('submit', e => {
     if (!me) { openMe(true); return; }
     put('notes', uid(), { text, city: f.elements.city.value, author: author(), createdAt: Date.now() });
     f.elements.text.value = ''; haptic('medium'); toast('Опубликовано');
-    if (cityOpen) { const id = cityOpen; setTimeout(() => openCity(id), 200); }
   }
   if (f.matches('[data-addp]')) { e.preventDefault(); const p = f.elements.p.value.trim(); if (!p) return; if (people().includes(p)) return toast('Уже есть');
     putMeta({ ...data.meta, people: [...people(), p] }); toast(`${p} добавлен(а)`); setTimeout(() => openMe(!me), 300); return; }
