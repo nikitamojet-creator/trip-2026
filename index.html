@@ -669,7 +669,7 @@ const BOT = CFG.bot || '';
 const qs = new URLSearchParams(location.search);
 const cloud = inTG && tg.isVersionAtLeast?.('6.9') ? tg.CloudStorage : null;
 function pickTrip() {
-  if (qs.has('home')) return '';
+  if (qs.has('home') || qs.has('new')) return '';   // ?new — кнопка бота «Создать поездку»
   const c = [qs.get('t'), tg?.initDataUnsafe?.start_param].find(x => x && TRIP_RE.test(x));
   if (c) return c;
   if (!CFG.firebase && CFG.tripId) return CFG.tripId; // локальный режим без базы
@@ -689,6 +689,7 @@ function rememberTrip(id, title, dates) {
 function forgetTrip(id) { saveKnown(knownTrips().filter(x => x.id !== id)); if (ls.get('trip-last') === id) ls.set('trip-last', ''); }
 function syncCloudTrips() {
   return new Promise(ok => { if (!cloud) return ok();
+    setTimeout(ok, 2000);   // Telegram не ответил: показываем то, что есть на устройстве
     try { cloud.getItem('trips', (e, v) => { try { if (!e && v) { const m = new Map(); [...JSON.parse(v), ...knownTrips()].forEach(x => { const o = m.get(x.id); if (!o || (x.at || 0) > (o.at || 0)) m.set(x.id, x); }); ls.set('trips-known', JSON.stringify([...m.values()].sort((a, b) => (b.at || 0) - (a.at || 0)))); } } catch {} ok(); }); } catch { ok(); } });
 }
 function newTripId() { const a = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789', b = crypto.getRandomValues(new Uint8Array(22)); return [...b].map(x => a[x % a.length]).join(''); }
@@ -946,7 +947,9 @@ async function loadFb() {
   return { db: dbm.getDatabase(initializeApp(CFG.firebase)), dbm };
 }
 async function initStore() {
-  if (!TRIP) { await syncCloudTrips(); return renderHome(); }
+  if (!TRIP) { document.body.classList.add('homing'); await syncCloudTrips(); renderHome();   // пока ждём список, не показываем пустую поездку
+    if (qs.has('new')) { history.replaceState(null, '', location.pathname + '?home'); openNewTrip(); }
+    return; }
   const cached = loadCache();
   if (cached) data = cached;
   // ссылка сразу на файл: показываем его, не дожидаясь подключения базы
@@ -981,7 +984,7 @@ const OB = [['route', 'Маршрут на карте', 'Города, пере�
   ['days', 'План по дням', 'Билеты, заселения, места и занятия на каждый день поездки.'],
   ['book', 'Билеты и брони', 'Коды броней, ваучеры и PDF под рукой, даже без интернета.'],
   ['money', 'Общие расходы', 'Кто сколько заплатил и кто кому должен, в любых валютах.']];
-const obDark = () => inTG ? tg.colorScheme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+const obDark = () => matchMedia('(prefers-color-scheme: dark)').matches;   // как и всё приложение: по теме телефона, а не Telegram
 function renderHome(msg) {
   document.body.classList.add('homing'); mapBack = null; tg?.BackButton?.hide?.();
   const l = knownTrips();
