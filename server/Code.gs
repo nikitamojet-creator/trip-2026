@@ -125,16 +125,16 @@ function selfTest() {
  * выбрать функцию в списке над кодом и нажать «Выполнить». Результат виден в «Журнале выполнения».
  */
 const SITE = 'https://nikitamojet-creator.github.io/trip-2026/';
-const BOT_ABOUT = 'Общий путеводитель для поездки: маршрут, билеты, жильё, расходы и заметки. Бесплатно.';
+const BOT_ABOUT = 'Вся поездка компании в одном месте: маршрут, брони, план по дням и общие траты. Бесплатно.';
 const BOT_DESCRIPTION = [
-  'Общий путеводитель для поездки с друзьями или семьёй.',
+  'Вся поездка компании в одном месте: для поездки с друзьями или семьёй.',
   '',
-  '🗺 Маршрут по дням и карта',
+  '🗺 Маршрут на карте и план по дням',
   '🎫 Билеты, жильё и ваучеры под рукой',
-  '💰 Общие расходы: сразу видно, кто кому должен',
-  '📍 Места, заметки и список дел',
+  '💰 Общие траты: сразу видно, кто кому должен',
+  '🔔 Напомню о рейсе и заселении',
   '',
-  'Создай поездку и отправь ссылку тем, кто едет с тобой. Править могут все, у кого есть ссылка. Бесплатно.',
+  'Создай поездку и позови друзей ссылкой: дополнять может каждый. Бесплатно и без регистрации.',
   '',
   'Чтобы начать, нажми «Запустить».',
 ].join('\n');
@@ -180,14 +180,26 @@ function setupBotPhoto() {
  * в свойствах скрипта (HOOK_SECRET), поэтому подделать сообщение от Telegram нельзя.
  */
 const EXEC_URL = 'https://script.google.com/macros/s/AKfycbwn8iqhT26OHLXsmSVSLkM6H6akVfBY4sGEKRRZqG2ihJRZHwIwlbdYs2DuX2hO4eufpA/exec';
+// Приветствие на «Запустить»: картинка с экранами приложения, что умеет и три шага, кнопка «Создать поездку».
+// Картинка лежит на сайте (bot-welcome.jpg). Если Telegram не смог её забрать, приходит тот же текст без картинки.
+const HELLO_PIC = SITE + 'bot-welcome.jpg?v=1';
 const HELLO = [
-  'Привет! Я открываю путеводитель для поездки: маршрут по дням, билеты и жильё, общие расходы, места и заметки.',
+  'Привет! Здесь вся поездка компании в одном месте.',
   '',
-  'Создай поездку и отправь ссылку тем, кто едет с тобой. Если тебе уже прислали приглашение, открой его, и поездка появится в списке.',
+  '🗺 Маршрут на карте и план по дням',
+  '🎫 Билеты, жильё и ваучеры под рукой',
+  '💰 Общие траты: сразу видно, кто кому должен',
   '',
-  'Сюда же я присылаю ваучеры и билеты, когда в приложении нажимаешь «Прислать в чат».',
+  'Как начать:',
+  '1. Создай поездку: название, даты, кто едет',
+  '2. Добавь города, билеты и жильё',
+  '3. Позови друзей ссылкой, дополнять сможет каждый',
+  '',
+  'Тебе уже прислали приглашение? Просто открой его.',
+  'Бесплатно и без регистрации.',
 ].join('\n');
-const HELLO_TRIP = 'Привет! Тебя зовут в поездку. Нажми кнопку ниже, и она откроется.';
+const HELLO_KB = [[{ text: '✈️ Создать поездку', web_app: { url: SITE + '?new' } }], [{ text: '🧭 Мои поездки', web_app: { url: SITE + '?home' } }]];
+const HELLO_TRIP = 'Привет! Тебя позвали в поездку. Нажми кнопку ниже: она откроется и останется в твоём списке поездок.';
 const HELLO_ANY = 'Отвечать на сообщения я не умею, зато открываю путеводитель. Нажми кнопку ниже.';
 
 function hookReply(e) {
@@ -204,11 +216,27 @@ function hookReply(e) {
     cache.put(key, '1', 3600);
     const start = /^\/start(?:@\w+)?(?:\s+(\S+))?/.exec(String(m.text || ''));
     const trip = start && start[1] && TRIP_RE.test(start[1]) ? start[1] : '';
-    const text = trip ? HELLO_TRIP : start ? HELLO : HELLO_ANY;
+    const chat = String(m.chat.id);
+    if (start && !trip) { sendHello(chat); return done; }
+    const text = trip ? HELLO_TRIP : HELLO_ANY;
     const button = { text: trip ? '🧭 Открыть поездку' : '🧭 Открыть путеводитель', web_app: { url: trip ? SITE + '?t=' + trip : SITE } };
-    tg('sendMessage', { chat_id: String(m.chat.id), text: text, reply_markup: JSON.stringify({ inline_keyboard: [[button]] }) });
+    tg('sendMessage', { chat_id: chat, text: text, reply_markup: JSON.stringify({ inline_keyboard: [[button]] }) });
   } catch (err) { /* что бы ни случилось, Telegram должен получить обычный ответ, иначе он будет повторять сообщение */ }
   return done;
+}
+
+function sendHello(chat) {
+  const kb = JSON.stringify({ inline_keyboard: HELLO_KB });
+  const j = tg('sendPhoto', { chat_id: chat, photo: HELLO_PIC, caption: HELLO, reply_markup: kb });
+  if (!j.ok) tg('sendMessage', { chat_id: chat, text: HELLO, reply_markup: kb });
+}
+
+// Проверка приветствия без отправки: картинка открывается с сайта, текст влезает в подпись к фото (до 1024 знаков).
+function checkHello() {
+  let pic = 'нет ответа';
+  try { const r = UrlFetchApp.fetch(HELLO_PIC, { muteHttpExceptions: true }); pic = r.getResponseCode() + ', ' + r.getBlob().getBytes().length + ' байт, ' + r.getBlob().getContentType(); } catch (err) {}
+  console.log('картинка: ' + pic);
+  console.log('подпись: ' + HELLO.length + ' знаков из 1024; описание бота: ' + BOT_DESCRIPTION.length + ' из 512; подпись в профиле: ' + BOT_ABOUT.length + ' из 120');
 }
 
 // Включить ответы бота. Запускается вручную в редакторе, как и функции оформления.
