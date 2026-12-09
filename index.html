@@ -327,6 +327,9 @@ textarea{min-height:76px;resize:vertical}
 .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
 input[type=date],input[type=time]{-webkit-appearance:none;appearance:none;min-height:46px;text-align:left;display:block}
 input::-webkit-date-and-time-value{text-align:left}
+input[type=date].nov{position:relative}
+input[type=date].nov:not(:focus)::-webkit-datetime-edit{opacity:0}
+input[type=date].nov:not(:focus)::before{content:'дд.мм.гггг';position:absolute;left:14px;top:50%;transform:translateY(-50%);color:var(--muted);pointer-events:none}
 details.adv{margin:2px 0 6px}
 details.adv>summary{color:var(--link);font-weight:600;padding:10px 0;cursor:pointer;list-style:none;font-size:14px}
 details.adv>summary::-webkit-details-marker{display:none}
@@ -649,6 +652,30 @@ const todayKey = () => key(new Date());
 const fmtD = s => { if (!s) return ''; const d = toD(s.slice(0,10)); return `${d.getDate()} ${MON[d.getMonth()]}`; };
 const fmtDW = s => { if (!s) return ''; const d = toD(s.slice(0,10)); return `${d.getDate()} ${MON[d.getMonth()]}, ${WD[d.getDay()]}`; };
 const fmtT = s => (s && s.length > 11) ? s.slice(11,16) : '';
+// Поле времени. На компьютере время печатают цифрами: в Safari и Telegram для Mac родное поле показывает пустые минуты серой подсказкой «30»,
+// недописанное время выглядит готовым, а браузер отвечает «Недопустимое значение». На телефоне остаётся родное колесо
+const TYPED_TIME = matchMedia('(hover: hover) and (pointer: fine)').matches;
+const timeInput = (name, v) => TYPED_TIME
+  ? `<input type="text" name="${name}" value="${esc(v || '')}" data-hhmm inputmode="numeric" placeholder="чч:мм" autocomplete="off">`
+  : `<input type="time" name="${name}" value="${esc(v || '')}">`;
+function maskTime(el) {   // пока печатают: «730» → 07:30, курсор остаётся на своём месте
+  const raw = el.value, pos = el.selectionStart ?? raw.length;
+  let nd = raw.slice(0, pos).replace(/\D/g, '').length, d = raw.replace(/\D/g, '').slice(0, 4);
+  if (d.length === 1 && d > '2') { d = '0' + d; nd++; }
+  el.value = d.length > 2 ? d.slice(0, 2) + ':' + d.slice(2) : d;
+  nd = Math.min(nd, d.length); const c = nd > 2 ? nd + 1 : nd;
+  try { el.setSelectionRange(c, c); } catch {}
+  el.setCustomValidity('');
+}
+function fixTime(el) {    // когда закончили: «07» → 07:00, «07:3» → 07:30; 25:70 не пускаем
+  const d = el.value.replace(/\D/g, '').slice(0, 4);
+  if (!d) { el.value = ''; el.setCustomValidity(''); return true; }
+  const h = d.slice(0, 2).padStart(2, '0'), m = d.length <= 2 ? '00' : d.slice(2).padEnd(2, '0');
+  const ok = +h < 24 && +m < 60;
+  if (ok) el.value = h + ':' + m;
+  el.setCustomValidity(ok ? '' : 'Время цифрами, например 07:30');
+  return ok;
+}
 const daysBetween = (a, b) => Math.round((toD(b) - toD(a)) / 864e5);
 const addDays = (s, n) => { const d = toD(s); d.setDate(d.getDate() + n); return key(d); };
 const list = sec => Object.entries(data[sec] || {}).map(([id, v]) => ({ ...v, id }));
@@ -657,7 +684,7 @@ const nights = n => `${n} ${plural(n,'ночь','ночи','ночей')}`;
 const linkify = s => esc(s).replace(/(https?:\/\/[^\s<]+)/g, '<a class="ext" href="$1" target="_blank" rel="noopener">$1</a>');
 const host = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return 'ссылка'; } };
 function ago(t) { if (!t) return ''; const s = (Date.now() - t) / 1000; if (s < 60) return 'только что'; if (s < 3600) return Math.floor(s/60) + ' мин'; if (s < 86400) return Math.floor(s/3600) + ' ч'; if (s < 7*86400) return Math.floor(s/86400) + ' дн'; const d = new Date(t); return `${d.getDate()} ${MON[d.getMonth()]}`; }
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 1700); }
+function toast(msg, ms = 1700) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), ms); }
 function haptic(type = 'light') { try { tg?.HapticFeedback?.impactOccurred(type); } catch {} }
 const ls = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
 
@@ -774,7 +801,7 @@ const SCHEMA = {
   places: { title: 'Место', fields: [
     ['name','Название','text',{req:1}], [['city','Город','select',{options:cityOpts}],['cat','Тип','select',{options:opts(CATS)}]],
     ['link','Ссылка','url'],
-    [['day','День','date',{adv:1}],['time','Время','text',{ph:'10:00',adv:1}]],
+    [['day','День','date',{adv:1}],['time','Время','time',{ph:'10:00',adv:1}]],
     ['coords','Координаты или ссылка на карту','coords',{adv:1}],
     ['price','Цена / вход','text',{adv:1}], ['notes','Заметки','textarea',{adv:1}] ]},
   options: { title: 'Вариант / ссылка', fields: [
@@ -2778,6 +2805,29 @@ function moneyClick(e, T) {
   return false;
 }
 document.addEventListener('input', e => { if (exf && e.target.closest?.('#expForm')) exInput(e); });
+document.addEventListener('input', e => { if (e.target.matches?.('[data-hhmm]')) maskTime(e.target); });
+document.addEventListener('change', e => { if (e.target.matches?.('[data-hhmm]')) fixTime(e.target); });
+// по клику время выделяется целиком: печатаешь новое поверх старого
+document.addEventListener('focusin', e => { const el = e.target; if (!el.matches?.('[data-hhmm]') || !el.value) return;
+  el._sel = Date.now(); setTimeout(() => { if (document.activeElement === el) el.select(); }, 0); });
+document.addEventListener('mouseup', e => { const el = e.target; if (el._sel && Date.now() - el._sel < 500) e.preventDefault(); el._sel = 0; }, true);
+// Пустая дата на компьютере: Safari и Telegram для Mac рисуют в пустом поле сегодняшнюю дату серым, будто она уже выбрана.
+// Пока поле не трогают, показываем вместо неё «дд.мм.гггг»
+if (TYPED_TIME) {
+  const scan = () => { scan.t = 0; document.querySelectorAll('input[type=date]').forEach(el => el.classList.toggle('nov', !el.value && !el.validity.badInput)); };
+  const soon = () => { if (!scan.t) scan.t = setTimeout(scan, 0); };
+  new MutationObserver(soon).observe(document.body, { childList: true, subtree: true });
+  for (const ev of ['input', 'change', 'click', 'keyup', 'focusout']) document.addEventListener(ev, soon, true);
+}
+// Enter в поле времени отправляет форму раньше, чем время дописано: приводим его к виду чч:мм до сохранения
+document.addEventListener('submit', e => { const bad = [...e.target.querySelectorAll('[data-hhmm]')].filter(el => !fixTime(el))[0];
+  if (bad) { e.preventDefault(); e.stopImmediatePropagation(); bad.reportValidity(); } }, true);
+// Недописанную дату или время браузер называет «Недопустимое значение». Объясняем, что не так
+document.addEventListener('invalid', e => { const el = e.target;
+  if (!/^(date|time)$/.test(el.type) || !el.validity.badInput) return;
+  e.preventDefault(); el.focus();
+  toast((el.type === 'date' ? 'Дата заполнена' : 'Время заполнено') + ' не до конца: серые цифры это подсказка. Допиши или очисти поле', 4500);
+}, true);
 document.addEventListener('change', e => { if (exf && e.target.closest?.('#expForm')) exChange(e); });
 
 /* --- места --- */
@@ -2955,8 +3005,9 @@ function fieldHtml(f, it) {
     const op = typeof o.options === 'function' ? o.options() : o.options;
     return `<div class="pp" style="margin-bottom:12px">${op.map(([k, l]) => `<label><input type="radio" name="${name}" value="${esc(k)}" ${k === v ? 'checked' : ''}>${esc(l)}</label>`).join('')}</div>`;
   }
+  else if (type === 'time' && (!v || /^\d\d:\d\d$/.test(v))) input = timeInput(name, v);   // старую запись не в виде чч:мм оставляем обычным текстом
   else if (type === 'datetime') {
-    input = `<div class="two"><input type="date" name="${name}__d" value="${esc(String(v).slice(0, 10))}"><input type="time" name="${name}__t" value="${esc(fmtT(v))}"></div>`;
+    input = `<div class="two"><input type="date" name="${name}__d" value="${esc(String(v).slice(0, 10))}">${timeInput(name + '__t', fmtT(v))}</div>`;
   }
   else if (type === 'file') {
     const fl = Object.entries(it.files || {});
@@ -3043,7 +3094,7 @@ function openPlan(id, day) {
     <div class="chips pkinds">${Object.entries(PKIND).map(([k, v]) => `<button type="button" class="chip ${k === kind ? 'on' : ''}" data-pkind="${k}">${v[0]} ${v[1]}</button>`).join('')}</div>
     <div class="pfields"><textarea name="text" placeholder="${PKIND[kind][2]}">${esc(it.text || '')}</textarea>
       <label class="f p-link" style="margin-top:10px"><span>Ссылка${kind === 'link' ? '' : ' (необязательно)'}</span><input name="link" inputmode="url" autocapitalize="off" autocorrect="off" autocomplete="off" placeholder="https://…" value="${esc(it.link || '')}"></label></div>
-    <div class="two"><label class="f p-time"><span>Время (если есть)</span><input type="time" name="time" value="${esc(it.time || '')}"></label>
+    <div class="two"><label class="f p-time"><span>Время (если есть)</span>${timeInput('time', it.time)}</label>
       <label class="f"><span>День</span><input type="date" name="day" value="${esc(it.day || '')}"></label></div>
     ${sug.length ? `<div class="h2" style="margin-top:8px">Или из сохранённых мест</div><div class="chips">${sug.map(p => `<button type="button" class="chip" data-pplace="${p.id}">${(CATS[p.cat] || CATS.other)[0]} ${esc(p.name)}</button>`).join('')}</div>` : ''}
     <div class="actions">${id ? '<button type="button" class="btn del" data-pdel>Удалить</button>' : ''}<button type="button" class="btn" data-pcancel>Отмена</button><button class="btn pri">${id ? 'Сохранить' : 'Добавить'}</button></div>${meta}</form>`);
