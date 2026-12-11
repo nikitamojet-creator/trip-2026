@@ -2241,11 +2241,21 @@ function schGraph(stops, trs) {
   stops.forEach(x => {
     const legs = by[x.id] || [], preds = prevStops(x, mineOnly() ? [me] : null).filter(p => normCity(p.city) !== normCity(x.city));
     const join = !legs.length && mineOnly() && (allBy[x.id] || []).length ? x.id : '';
+    const isDay = !!(x.from && x.from === x.to);
+    const host = isDay ? stops.find(h => h !== x && h.from && h.to && h.from !== h.to && h.from <= x.from && x.from <= h.to && stopPpl(x).some(p => stopPpl(h).includes(p))) : null;
+    if (host) {
+      const outL = legs.filter(t => normCity(t.from) !== normCity(x.city));
+      const retL = legs.filter(t => normCity(t.from) === normCity(x.city));
+      const ppl = stopPpl(x).filter(q => stopPpl(host).includes(q));
+      edges.push({ a: node(host.city), b: node(x.city), date: x.from, ppl, join, ...info(outL) });
+      edges.push({ a: node(x.city), b: node(host.city), date: x.from, ppl, join: '', ...info(retL) });
+      return;
+    }
     if (!preds.length) { if (homeN && !prevStops(x).length) edges.push({ a: homeN, b: node(x.city), date: x.from, ppl: stopPpl(x), join, ...info([...(x === stops[0] ? before : []), ...legs]) }); return; }
     preds.forEach(p => { const own = legs.filter(t => normCity(t.from) === normCity(p.city));
       edges.push({ a: node(p.city), b: node(x.city), date: x.from, ppl: stopPpl(x).filter(q => stopPpl(p).includes(q)), join, ...info(own.length || preds.length > 1 ? own : legs) }); });
   });
-  if (homeN) groups.forEach(g => edges.push({ a: node(g.stop.city), b: homeN, date: (g.legs[0]?.depart || g.stop.to || '').slice(0, 10), ppl: g.ppl, early: !g.fin, back: true, ...info(g.legs) }));
+  if (homeN) groups.forEach(g => edges.push({ a: node(g.stop.city), b: homeN, date: (g.stop.to || g.legs[0]?.depart || '').slice(0, 10), ppl: g.ppl, early: !g.fin, back: true, ...info(g.legs) }));
   edges.forEach(e => { e.part = e.ppl.length && e.ppl.length < all; e.side = e.part && !e.back && e.b.stops.some(x => stops.some(o => o !== x && overl(x, o) && disj(x, o))); });
   return { nodes: [...nodes.values()], edges, homeN };
 }
@@ -2372,9 +2382,11 @@ function renderSchema(seg) {
   schLayout(nodes, W, H0);
   schLabels(nodes, edges, W, H0); schRoute(nodes, edges, W, H0);
   schLabels(nodes, edges, W, H0); schRoute(nodes, edges, W, H0);   // второй круг: подписи уже знают, как на самом деле пошли стрелки
-  // пустые поля сверху и снизу отрезаем: один-два города не должны висеть посреди большой пустой карточки
-  const ys = nodes.flatMap(n => [n.y - 20, n.y + 20, n.lb[1], n.lb[3]]).concat(edges.flatMap(e => { const g = schPts(e); return [...g.pts.map(p => p[1]), g.icon[1] - 14, g.icon[1] + 14]; }));
-  const pad = nodes.length > 2 ? 10 : 26, top = Math.floor(Math.min(...ys) - pad), H = Math.ceil(Math.max(...ys) + pad - top);
+  // пустые поля сверху и снизу отрезаем, а по бокам страхуемся от обрезки длинных подписей
+  const xs = [0, W].concat(nodes.flatMap(n => [n.x - 20, n.x + 20, n.lb[0] - 4, n.lb[2] + 4]));
+  const ys = nodes.flatMap(n => [n.y - 20, n.y + 20, n.lb[1], n.lb[3]]).concat(edges.flatMap(e => { const g = schPts(e); return [...g.pts.map(p => p[1]), g.icon[1] - 16, g.icon[1] + 16]; }));
+  const pad = nodes.length > 2 ? 10 : 26, minX = Math.floor(Math.min(...xs)), maxX = Math.ceil(Math.max(...xs)), VW = maxX - minX;
+  const top = Math.floor(Math.min(...ys) - pad), H = Math.ceil(Math.max(...ys) + pad - top);
   // дни: от первого события до последнего
   const { start, end } = tripRange(), t = todayKey();
   let first = start, last = end || start;
@@ -2391,9 +2403,14 @@ function renderSchema(seg) {
     const ic = e.st === 'none' ? '?' : (TYPES[e.type] || TYPES.other)[0];
     if (e.back) {
       const { vx, vy, bx, by } = g;
-      g1 += `<path d="M${(a.x + vx * 13).toFixed(1)} ${(a.y + vy * 13).toFixed(1)}L${(a.x + vx * 43).toFixed(1)} ${(a.y + vy * 43).toFixed(1)}" stroke="${col}" stroke-width="${hot ? 3.4 : 2}" stroke-linecap="round" ${dash ? `stroke-dasharray="${dash}"` : ''}/>`;
-      g2 += `<g class="sche" ${e.date ? `data-schday="${e.date}" style="cursor:pointer"` : ''}><circle cx="${bx.toFixed(1)}" cy="${by.toFixed(1)}" r="${hot ? 12 : 10}" fill="var(--card)" stroke="${col}" stroke-width="${hot ? 2 : 1.2}"/>
-        <text x="${bx.toFixed(1)}" y="${(by + 4).toFixed(1)}" text-anchor="middle" font-size="11">🏠</text>${e.part ? avsSvg(e.ppl, bx + 15, by - 7) : ''}</g>`;
+      const ex = a.x + vx * 40, ey = a.y + vy * 40;
+      const hIc = e.st === 'none' ? '🏠' : (TYPES[e.type] || TYPES.plane)[0];
+      const lbl = `${hIc} ${e.b.city}${e.date ? ' · ' + dm(e.date) : ''}`;
+      const pw = Math.max(76, lbl.length * 6.2 + 14), px = Math.max(minX + 4, Math.min(maxX - pw - 4, bx - pw / 2)), py = by - 11;
+      g1 += `<path d="M${(a.x + vx * 13).toFixed(1)} ${(a.y + vy * 13).toFixed(1)}L${ex.toFixed(1)} ${ey.toFixed(1)}" stroke="${col}" stroke-width="${hot ? 3.4 : 2}" stroke-linecap="round" ${dash ? `stroke-dasharray="${dash}"` : ''}/>
+        <path d="M${(ex + vx * 6).toFixed(1)} ${(ey + vy * 6).toFixed(1)}L${(ex - vx * 2 - vy * 4.5).toFixed(1)} ${(ey - vy * 2 + vx * 4.5).toFixed(1)}L${(ex - vx * 2 + vy * 4.5).toFixed(1)} ${(ey - vy * 2 - vx * 4.5).toFixed(1)}z" fill="${col}"/>`;
+      g2 += `<g class="sche" ${e.date ? `data-schday="${e.date}" style="cursor:pointer"` : ''}><rect x="${px.toFixed(1)}" y="${py.toFixed(1)}" width="${pw.toFixed(1)}" height="22" rx="11" fill="var(--card)" stroke="${col}" stroke-width="${hot ? 2 : 1.3}"/>
+        <text x="${(px + pw / 2).toFixed(1)}" y="${(by + 3.5).toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--text)">${esc(lbl)}</text>${e.part ? avsSvg(e.ppl, px + pw + 8, by) : ''}</g>`;
       return;
     }
     const { cx, cy } = g, [mx, my] = g.mid;
@@ -2404,20 +2421,22 @@ function renderSchema(seg) {
     g2 += `<g class="sche" ${e.join ? `data-joinstop="${e.join}"` : (e.date ? `data-schday="${e.date}"` : '')} style="cursor:pointer"><circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="${hot ? 12 : 10}" fill="var(--card)" stroke="${col}" stroke-width="${hot ? 2 : 1.2}"/>
       <text x="${mx.toFixed(1)}" y="${(my + 4).toFixed(1)}" text-anchor="middle" font-size="${e.st === 'none' ? 12 : 11}" ${e.st === 'none' ? 'fill="var(--hint)" font-weight="700"' : ''}>${ic}</text>${e.side ? avsSvg(e.ppl, mx + 15, my - 7) : ''}</g>`;
   });
+  let stepOrd = 0;
   nodes.forEach(n => {
     const on = n.k === curK, st = n.stops.find(x => x === cur) || n.stops[0], nn = n.stops.reduce((acc, x) => acc + (x.from && x.to ? daysBetween(x.from, x.to) : 0), 0);
     const col = n.home ? 'var(--card)' : cityColor(st.city), sub = n.home ? 'дом' : nn ? nights(nn) : 'на день';
+    const num = n.home ? '' : String(++stepOrd);
     const lx = n.ls === 'r' ? n.x + 20 : n.ls === 'l' ? n.x - 20 : n.x, ly = n.ls === 'b' ? 26 : n.ls === 't' ? -33 : -1, anc = n.ls === 'r' ? 'start' : n.ls === 'l' ? 'end' : 'middle';
     g3 += `<g class="${n.home ? '' : 'schn'}" ${n.home ? '' : `data-city="${st.id}"`}>${on ? `<circle class="cur" cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="17" fill="none" stroke="${n.home ? 'var(--hint)' : col}" stroke-width="3"/>` : ''}
       <circle cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="24" fill="transparent"/>
-      <circle cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="${n.home ? 12 : 10}" fill="${col}" stroke="${n.home ? 'var(--hint)' : 'var(--card)'}" stroke-width="${n.home ? 1.2 : 3}"/>
-      ${n.home ? `<text x="${n.x.toFixed(1)}" y="${(n.y + 4.5).toFixed(1)}" text-anchor="middle" font-size="12">🏠</text>` : ''}
+      <circle cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="${n.home ? 12 : 10.5}" fill="${col}" stroke="${n.home ? 'var(--hint)' : 'var(--card)'}" stroke-width="${n.home ? 1.2 : 2.5}"/>
+      ${n.home ? `<text x="${n.x.toFixed(1)}" y="${(n.y + 4.5).toFixed(1)}" text-anchor="middle" font-size="12">🏠</text>` : `<text x="${n.x.toFixed(1)}" y="${(n.y + 3.5).toFixed(1)}" text-anchor="middle" font-size="${num.length > 1 ? 8.5 : 10}" font-weight="700" fill="#fff">${num}</text>`}
       <text class="lb" x="${lx.toFixed(1)}" y="${(n.y + ly).toFixed(1)}" text-anchor="${anc}">${esc(n.city)}</text>
       <text class="ls" x="${lx.toFixed(1)}" y="${(n.y + ly + 13).toFixed(1)}" text-anchor="${anc}">${sub}</text></g>`;
   });
   let h = seg;
   if (mineMode && !trs.some(x => x.who?.includes(me)) && likeButtons()) h += `<div class="card" style="margin-top:10px"><b>✈️ У тебя пока нет билетов</b><div class="muted" style="margin:2px 0 10px">Летишь теми же рейсами, что и кто-то из компании? Отметь в одно нажатие:</div><div class="chips">${likeButtons()}</div></div>`;
-  h += `<div class="card sch" style="padding:4px 2px 0"><svg viewBox="0 ${top} ${W} ${H}" role="img" aria-label="Схема маршрута">${g1}${g2}${g3}</svg>
+  h += `<div class="card sch" style="padding:4px 2px 0"><svg viewBox="${minX} ${top} ${VW} ${H}" role="img" aria-label="Схема маршрута">${g1}${g2}${g3}</svg>
     <div class="schleg">${edges.some(e => e.st !== 'none' && e.type === 'plane') ? '<span><svg viewBox="0 0 26 8"><path d="M1 4H25" stroke="currentColor" stroke-width="2" stroke-dasharray="6 4"/></svg>самолёт</span>' : ''}${edges.some(e => e.st !== 'none' && e.type !== 'plane') ? '<span><svg viewBox="0 0 26 8"><path d="M1 4H25" stroke="currentColor" stroke-width="2"/></svg>по земле и воде</span>' : ''}${edges.some(e => e.st === 'todo') ? '<span style="color:var(--warn)">● не куплено</span>' : ''}${edges.some(e => e.st === 'none') ? '<span>? нет билета</span>' : ''}<button class="chip" data-schmap>🗺 Настоящая карта</button></div></div>`;
   // лента дней
   let tl = '', pm = -1;
