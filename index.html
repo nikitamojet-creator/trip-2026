@@ -287,7 +287,7 @@ button.lgi{cursor:pointer}.lgo{display:block;font-size:12px;color:var(--link)}
 .edstep span{font-size:12px;font-weight:600;color:var(--text);padding:0 5px;white-space:nowrap}
 .edtail{display:flex;align-items:center;gap:8px;background:var(--bg2);border-radius:12px;padding:8px 11px;margin:0 0 10px;font-size:13px;cursor:pointer}
 .edtail input{width:18px;height:18px;min-height:0!important;flex:none;accent-color:var(--btn)}
-.edh .x{font-size:16px;width:32px;height:32px;border-radius:50%;flex:none}
+.edh .x{font-size:15px;width:32px;height:32px;border-radius:50%;flex:none;color:var(--red);background:color-mix(in srgb,var(--red) 10%,var(--card))}
 .edd{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin-top:4px}
 .edd.one{grid-template-columns:minmax(0,1fr) auto;align-items:end}
 .edd label{font-size:12px;color:var(--hint);display:block;min-width:0}
@@ -310,7 +310,7 @@ input.chg{border-color:var(--btn)!important;background:color-mix(in srgb,var(--b
 .edins.last button{width:auto;height:auto;border-radius:999px;padding:10px 18px;font-size:14px;font-weight:600}.edins.last button::after{display:none}
 .edadd{background:var(--card);border:1.5px solid var(--btn);border-radius:16px;padding:12px;margin:8px 0;display:flex;flex-direction:column;gap:8px}
 .edadd .edd input,.edadd>input{background:var(--bg2)}
-.edbar{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding:10px 16px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line)}
+.edbar{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding:10px 16px max(18px,calc(12px + env(safe-area-inset-bottom)));border-top:1px solid var(--line);background:var(--card)}
 .edbar .grow{font-size:13.5px;line-height:1.25;flex:1 1 130px;min-width:130px}
 .edbar .btn{flex:0 0 auto;padding:11px 14px}.edbar .btn[disabled]{opacity:.4}
 .edbar .chip{flex:none}
@@ -1295,8 +1295,9 @@ function legsByStop(trs) {
 }
 // Кто где заканчивает поездку: группы «едут домой из города X»
 function homeGroups(stops, home, after) {
-  const last = {}, used = new Set(), out = [], lastStop = stops[stops.length - 1];
-  people().forEach(p => { const s = stops.filter(o => stopPpl(o).includes(p)).pop(); if (s) (last[s.id] ||= []).push(p); });
+  const byEnd = a => [...a].sort((x, y) => (x.to || x.from || '').localeCompare(y.to || y.from || '') || (x.from || '').localeCompare(y.from || ''));
+  const last = {}, used = new Set(), out = [], lastStop = byEnd(stops).pop();
+  people().forEach(p => { const s = byEnd(stops.filter(o => stopPpl(o).includes(p))).pop(); if (s) (last[s.id] ||= []).push(p); });
   const day = t => (t.depart || t.arrive || '').slice(0, 10);
   stops.forEach(s => { const g = last[s.id]; if (!g) return;
     const fin = s === lastStop;
@@ -1381,10 +1382,12 @@ function summaryRows() {
     // жильё не нужно: поездка на один день, или «живём там же» (это жильё уже стоит строкой выше)
     const zero = !!(s.from && s.from === s.to), cont = !cs.length && inS.length ? inS[0] : null, ns = !cs.length && (zero || !!cont);
     const ppl = stopPpl(s);
-    rows.push({ kind: 'move', stop: s, from: prev, to: s.city, date: (relevant(own)[0]?.depart || s.from || '').slice(0, 10), legs, own, stay: cs[0] || null, ppl, lane, zero, cont, ns });
+    const legDay = (relevant(own)[0]?.depart || '').slice(0, 10);
+    const mis = !!(legDay && s.from && legDay !== s.from);
+    rows.push({ kind: 'move', stop: s, from: prev, to: s.city, date: (s.from || legDay || '').slice(0, 10), mis, legs, own, stay: cs[0] || null, ppl, lane, zero, cont, ns });
     cs.slice(1).forEach(st => rows.push({ kind: 'extra', stop: s, from: '', to: s.city, date: st.checkin, legs: [], stay: st, ppl, lane }));
     const g = groups.find(x => x.stop === s);
-    if (g) rows.push({ kind: 'home', stop: null, at: s, from: s.city, to: 'Домой', date: (relevant(g.legs)[0]?.depart || s.to || '').slice(0, 10), legs: g.legs, ppl: g.ppl, lane });
+    if (g) rows.push({ kind: 'home', stop: null, at: s, from: s.city, to: 'Домой', date: (s.to || relevant(g.legs)[0]?.depart || '').slice(0, 10), legs: g.legs, ppl: g.ppl, lane });
   };
   routeItems(stops).forEach(it => {
     if (!it.fork) return stopRows(it.stop, 0);
@@ -1514,7 +1517,7 @@ function renderSummary() {
     const n = stayNights(r), open = openRow === i;
     const label = (r.kind === 'extra' ? `↳ ${esc(r.stay?.name || r.to)}` : `${esc(r.from)} → ${esc(r.to)}`) + (r.kind === 'home' && someoneOut(r) ? ` <span class="spp">${r.ppl.map(av).join('')}</span>` : '');
     const te = r.kind === 'extra' ? null : tEff(r), se = r.kind === 'home' || r.ns ? null : sEff(r);
-    h += `<div class="srow ${r.lane ? 'inl' : ''} ${r.kind === 'extra' ? 'sub' : ''} ${r.kind === 'home' && someoneOut(r) ? 'home' : ''} ${open ? 'open' : ''}" data-row="${i}" ${r.lane ? `style="--lc:${LCOL[r.lane % LCOL.length]}"` : ''}><span class="sd">${dm(r.date)}</span><span class="sn">${label}</span>
+    h += `<div class="srow ${r.lane ? 'inl' : ''} ${r.kind === 'extra' ? 'sub' : ''} ${r.kind === 'home' && someoneOut(r) ? 'home' : ''} ${open ? 'open' : ''}" data-row="${i}" ${r.lane ? `style="--lc:${LCOL[r.lane % LCOL.length]}"` : ''}><span class="sd">${dm(r.date)}${r.mis ? '<span title="Дата билета не совпадает с маршрутом" style="color:var(--warn)">!</span>' : ''}</span><span class="sn">${label}</span>
       <span>${te ? `<button class="tgb ${te.st} ${te.p ? 'pend' : ''}" data-tt="${i}" aria-label="Билет">${te.st === 'part' ? `${te.n}/${rPpl(r).length}` : tagIcon(r)}</button>` : ''}</span>
       <span>${se ? `<button class="tgb ${se.st} ${se.p ? 'pend' : ''}" data-st="${i}" aria-label="Жильё">🛏${n ? n + 'н' : ''}</button>` : (r.zero ? '<span class="tgn">1 день</span>' : r.cont ? '<span class="tgn">там же</span>' : '')}</span></div>`;
     if (open) h += rowDetail(r, i);
@@ -1582,7 +1585,7 @@ function rowDetail(r, i) {
     h += `</div>`;
   }
   if (r.kind === 'home' && someoneOut(r) && r.at) h += `<div class="ln" style="margin-top:4px"><span class="muted">${esc(r.ppl.join(', '))} ${r.ppl.length > 1 ? 'заканчивают' : 'заканчивает'} поездку в ${esc(r.at.city)}</span>${r.at.id !== stopsSorted().pop()?.id ? `<button class="chip" data-unleave="${r.at.id}|${esc(r.ppl.join(','))}">↩ Едут дальше со всеми</button>` : ''}</div>`;
-  if (r.kind === 'move' && r.stop) h += `<div class="sxf"><button class="chip link" data-city="${r.stop.id}">Всё про ${esc(r.stop.city)} →</button><button class="chip" data-reded="${r.stop.id}">✎ Редактор маршрута</button></div>`;
+  if (r.kind === 'move' && r.stop) h += `<div class="sxf"><button class="chip link" data-city="${r.stop.id}">Всё про ${esc(r.stop.city)} →</button><button class="chip" data-reded="${r.stop.id}">✎ Маршрут</button><button class="chip" style="color:var(--red);margin-left:auto" data-delstop="${r.stop.id}">🗑 Убрать</button></div>`;
   return h + `</div>`;
 }
 function trQuickType(i, type) {
@@ -1763,10 +1766,12 @@ function edIssues() {
     const nb = edNb(s);
     // сосед перестал помещаться: объясняем это и на этой карточке, а не только на соседней
     [...nb.prev, ...nb.next].forEach(x => { if (x.from && x.to && x.to < x.from) add(s, 'err', `Рядом не помещается «${x.city}»: приезд туда ${fmtD(x.from)}, а отъезд оттуда ${fmtD(x.to)}. Поправь даты «${x.city}» или нажми «↩ Шаг назад»`); });
+    const inHost = s._day && edSorted().some(h => h !== s && !h._day && h.from && h.to && h.from <= s.from && s.from <= h.to && dPpl(s).some(p => dPpl(h).includes(p)));
     nb.next.forEach(b => { if (!b.from || (b.to && b.to < b.from)) return;
+      if (b._day && s.from && s.to && b.from >= s.from && b.from <= s.to) return;
       const g = daysBetween(s.to, b.from);
       if (g < 0) add(s, 'err', `Пересекается с «${b.city}»: отсюда уезжаем ${fmtD(s.to)}, а туда приезжаем уже ${fmtD(b.from)}. Поправь одну из дат`);
-      else if (g > 1) add(s, 'warn', `Между «${s.city}» и «${b.city}» пробел ${g} ${plural(g, 'день', 'дня', 'дней')}: ${fmtD(s.to)} → ${fmtD(b.from)}`); });
+      else if (g > 1 && !inHost) add(s, 'warn', `Между «${s.city}» и «${b.city}» пробел ${g} ${plural(g, 'день', 'дня', 'дней')}: ${fmtD(s.to)} → ${fmtD(b.from)}`); });
     // купленное и забронированное само не двигается: показываем, что перестало совпадать с новыми датами
     const o = edOrig(s); if (!o || !o.from || !o.to) return; const end = edEnd(s);
     if (o.from === s.from && o.to === end) return;
@@ -1781,17 +1786,31 @@ function edIssues() {
 }
 const edIssHtml = l => (l || []).map(([lvl, t]) => `<div class="${lvl}">${lvl === 'err' ? '⛔' : '⚠️'} ${esc(t)}</div>`).join('');
 const edNightsTxt = s => s.from && s.from === s.to ? 'на один день' : s.from && s.to && s.to > s.from ? nights(daysBetween(s.from, s.to)) : '';
+function edGlue(idA, idB) {
+  const a = ed.st.find(x => x.id === idA && !x._del), b = ed.st.find(x => x.id === idB && !x._del);
+  if (!a || !b) return;
+  edSnap();
+  const from = a.from && b.from ? (a.from < b.from ? a.from : b.from) : (a.from || b.from);
+  const to = a.to && b.to ? (a.to > b.to ? a.to : b.to) : (a.to || b.to);
+  a.from = from; a.to = to; a._day = false;
+  b._merged = 1;
+  if (edOrig(b)) b._del = 1; else ed.st.splice(ed.st.indexOf(b), 1);
+  edPaint(a.id);
+}
 function edCard(s, iss, i, last) {
-  const d = edDiff(s), zero = !!s._day, ppl = people(), w = dPpl(s), a = ed.add;
+  const d = edDiff(s), zero = !!s._day, ppl = people(), w = dPpl(s), a = ed.add, L = edSorted();
+  const nxt = L[i + 1];
+  const canGlue = !zero && nxt && !nxt._day && normCity(nxt.city) === normCity(s.city) && sameWho(edWho(nxt), edWho(s)) && s.to && nxt.from && s.to >= nxt.from;
+  const glueBtn = canGlue ? `<button type="button" class="chip link" style="margin-top:6px" data-edglue="${s.id}|${nxt.id}">🔗 Объединить два «${esc(s.city)}» (${fmtD(s.from < nxt.from ? s.from : nxt.from)} – ${fmtD(s.to > nxt.to ? s.to : nxt.to)})</button>` : '';
   const who = ppl.length > 1 ? `<span class="edwl ${d.who ? 'chg' : ''}"><span class="muted">Едут${w.length === ppl.length ? ' все' : ''}:</span>${ppl.map(p => `<button type="button" class="edp ${w.includes(p) ? 'on' : ''}" data-edwho="${esc(p)}" title="${esc(p)}" aria-label="${esc(p)}: ${w.includes(p) ? 'едет' : 'не едет'}">${av(p)}</button>`).join('')}</span>` : '';
   const nCtrl = zero ? `<span class="edm" data-edm>${edNightsTxt(s)}</span>`
     : `<span class="edstep"><button type="button" data-edn="-1" aria-label="Минус ночь">−</button><span data-edm>${edNightsTxt(s) || '0н'}</span><button type="button" data-edn="1" aria-label="Плюс ночь">＋</button></span>`;
   return `<div class="edc ${d.isNew ? 'new' : ''}" data-ed="${s.id}" style="--c:${CCOL[i % CCOL.length]}">
-    <div class="edh"><input class="edn ${d.city ? 'chg' : ''}" data-f="city" value="${esc(s.city || '')}" placeholder="Город" autocomplete="off"><span class="edord"><button type="button" data-edmv="-1" ${i === 0 ? 'disabled' : ''} title="Выше">↑</button><button type="button" data-edmv="1" ${last ? 'disabled' : ''} title="Ниже">↓</button></span><button type="button" class="x" data-eddel title="Убрать из маршрута" aria-label="Убрать ${esc(s.city || '')}">✕</button></div>
+    <div class="edh"><input class="edn ${d.city ? 'chg' : ''}" data-f="city" value="${esc(s.city || '')}" placeholder="Город" autocomplete="off"><span class="edord"><button type="button" data-edmv="-1" ${i === 0 ? 'disabled' : ''} title="Выше">↑</button><button type="button" data-edmv="1" ${last ? 'disabled' : ''} title="Ниже">↓</button></span><button type="button" class="x" data-eddel title="Удалить из маршрута" aria-label="Удалить ${esc(s.city || '')}">🗑</button></div>
     ${zero ? `<div class="edd one"><label><span>Дата</span><input type="date" data-f="day" class="${d.from || d.to ? 'chg' : ''}" value="${esc(s.from || '')}"></label></div>`
       : `<div class="edd"><label><span>Приезд</span><input type="date" data-f="from" class="${d.from ? 'chg' : ''}" value="${esc(s.from || '')}"></label><label><span>Отъезд</span><input type="date" data-f="to" class="${d.to ? 'chg' : ''}" value="${esc(s.to || '')}"></label></div>`}
     <div class="edw">${who}${nCtrl}<button type="button" class="edz" data-edday="${zero ? 1 : 0}">${zero ? '🛏 С ночёвкой' : '☀ На 1 день'}</button></div>
-    <div class="edi" data-edi>${edIssHtml(iss.get(s.id))}</div>${d.isNew ? '<span class="edb">новый</span>' : ''}
+    <div class="edi" data-edi>${edIssHtml(iss.get(s.id))}</div>${glueBtn}${d.isNew ? '<span class="edb">новый</span>' : ''}
   </div>` + (a && a.after === s.id ? edAddHtml() : `<div class="edins ${last ? 'last' : ''}"><button type="button" data-edins="${s.id}" aria-label="Добавить город после ${esc(s.city || '')}">${last ? '＋ Добавить город' : '＋'}</button></div>`);
 }
 function edAddHtml() {
@@ -1966,6 +1985,7 @@ function openRouteEd(o = {}) {
     edSoft(); });
   sh.addEventListener('click', e => { if (!ed) return; const T = e.target; let b;
     if ((b = T.closest('[data-eddel]'))) return edDel(edById(b));
+    if ((b = T.closest('[data-edglue]'))) { const [a, c] = b.dataset.edglue.split('|'); return edGlue(a, c); }
     if ((b = T.closest('[data-edins]'))) return edOpenAdd(b.dataset.edins);
     if ((b = T.closest('[data-edn]'))) return edStepNights(edById(b), +b.dataset.edn);
     if ((b = T.closest('[data-edmv]'))) return edSwap(edById(b), +b.dataset.edmv);
@@ -3782,6 +3802,9 @@ document.addEventListener('click', e => {
   const trs = T.closest('[data-trstat]'); if (trs) { e.stopPropagation(); const [idx, st] = trs.dataset.trstat.split('|'); trQuickStat(+idx, st); return; }
   const alr = T.closest('[data-alignrow]'); if (alr) { e.stopPropagation(); const idx = +alr.dataset.alignrow, r = sumRows[idx], leg0 = r && (relevant(r.own || r.legs)[0] || (r.own || r.legs)[0]); if (leg0?.depart) shiftRowDate(idx, leg0.depart.slice(0, 10), true); return; }
   const stn = T.closest('[data-stopn]'); if (stn) { e.stopPropagation(); const [sid, dl] = stn.dataset.stopn.split('|'); stepStopNights(sid, +dl); return; }
+  const dst = T.closest('[data-delstop]'); if (dst) { e.stopPropagation(); const sid = dst.dataset.delstop, s = data.stops?.[sid]; if (!s) return;
+    const rng = s.from === s.to ? fmtD(s.from) : `${fmtD(s.from)} – ${fmtD(s.to)}`;
+    confirmBox(`Убрать «${s.city}» (${rng}) из маршрута?`, ok => { if (!ok) return; openRow = null; withLog('route', () => del('stops', sid)); haptic('medium'); toast(`«${s.city}» убран из маршрута`); }); return; }
   const sp = T.closest('[data-split]'); if (sp) { e.stopPropagation(); openSplit(sp.dataset.split); return; }
   const fl = T.closest('[data-file]'); if (fl) { e.preventDefault(); e.stopPropagation(); openFile(fl.dataset.file); return; }
   const jn = T.closest('[data-join]'); if (jn) { e.stopPropagation(); if (!me) return openMe(true); const t = data.transport[jn.dataset.join]; if (!t) return;
