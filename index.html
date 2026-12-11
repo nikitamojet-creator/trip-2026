@@ -1282,7 +1282,9 @@ function legsByStop(trs) {
     if (!d) { after.push(t); continue; }
     const cands = stops.filter(s => s.from && s.from <= d && (!s.to || d <= s.to) && normCity(t.from) !== normCity(s.city));
     const fit = t.who?.length ? cands.filter(s => t.who.some(p => stopPpl(s).includes(p))) : cands;
-    const target = [...fit].reverse().find(s => normCity(s.city) === normCity(t.to)) || fit[fit.length - 1];
+    // обратный билет из однодневной вылазки (напр. Нуса-Пенида → Бали 15.01) крепим к самой вылазке, а не к базовому городу
+    const dayRet = stops.find(s => s.from && s.from === s.to && s.from === d && normCity(s.city) === normCity(t.from) && (!t.who?.length || t.who.some(p => stopPpl(s).includes(p))));
+    const target = dayRet || [...fit].reverse().find(s => normCity(s.city) === normCity(t.to)) || fit[fit.length - 1];
     // билет людей, которых нет ни в одном городе на эту дату (они уже уехали): это их дорога домой
     if (!target && cands.length) { home.push(t); continue; }
     if (target) (by[target.id] ||= []).push(t);
@@ -1371,7 +1373,7 @@ function summaryRows() {
   const { by, before, after, home } = legsByStop(all);
   const groups = homeGroups(stops, home, after);
   const stays = list('stays').filter(visible), mineP = mineOnly();
-  const rows = [], usedSt = new Set();
+  const rows = [], usedSt = new Set(), finHomes = [];
   const stopRows = (s, lane) => {
     const i = stops.indexOf(s);
     const own = [...(i === 0 ? before : []), ...(by[s.id] || [])];
@@ -1392,7 +1394,8 @@ function summaryRows() {
     if (g) {
       const hTo = cityOfPt(relevant(g.legs)[0]?.to || '');
       const toLbl = hTo && normCity(hTo) !== 'домой' ? hTo : homeLbl;
-      rows.push({ kind: 'home', stop: null, at: s, from: s.city, to: toLbl, date: (s.to || relevant(g.legs)[0]?.depart || '').slice(0, 10), legs: g.legs, ppl: g.ppl, lane });
+      const hRow = { kind: 'home', stop: null, at: s, from: s.city, to: toLbl, date: (s.to || relevant(g.legs)[0]?.depart || '').slice(0, 10), legs: g.legs, ppl: g.ppl, lane };
+      if (g.fin) finHomes.push(hRow); else rows.push(hRow);
     }
   };
   routeItems(stops).forEach(it => {
@@ -1402,6 +1405,7 @@ function summaryRows() {
     if (it.join) rows.push({ kind: 'mark', t: 'join', date: it.next.from, city: it.next.city, ppl: [] });
     else rows.push({ kind: 'mark', t: 'end', ppl: [] });
   });
+  finHomes.forEach(r => rows.push(r));
   return mineP ? rows.filter(r => r.kind !== 'mark' && r.ppl.includes(me)) : rows;
 }
 const relevant = legs => view === 'mine' && me ? legs.filter(t => !t.who?.length || t.who.includes(me)) : legs;
