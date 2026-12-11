@@ -1339,7 +1339,7 @@ function renderHeader() {
   $('#meBtn').innerHTML = me ? `${av(me)}${esc(me)} ▾` : `<span class="av" style="--c:rgba(255,255,255,.3)">?</span>Кто ты?`;
   nBell();
   const rows = stopsSorted().length ? summaryRows() : [];
-  const tR = rows.filter(r => r.kind === 'move' || r.kind === 'home'), sR = rows.filter(r => (r.kind === 'move' || r.kind === 'extra') && !r.ns);
+  const tR = rows.filter(r => r.kind === 'move' || r.kind === 'ret' || r.kind === 'home'), sR = rows.filter(r => (r.kind === 'move' || r.kind === 'extra') && !r.ns);
   const done = tR.filter(r => tState(r) === 'on').length + sR.filter(r => sState(r) === 'on').length, total = tR.length + sR.length;
   const pct = total ? Math.round(done / total * 100) : 0;
   $('#readyLabel').textContent = total ? `Готово ${pct}% · ${done} из ${total}` : '';
@@ -1386,9 +1386,14 @@ function summaryRows() {
     // жильё не нужно: поездка на один день, или «живём там же» (это жильё уже стоит строкой выше)
     const zero = !!(s.from && s.from === s.to), cont = !cs.length && inS.length ? inS[0] : null, ns = !cs.length && (zero || !!cont);
     const ppl = stopPpl(s);
-    const legDay = (relevant(own)[0]?.depart || '').slice(0, 10);
+    const host = zero ? stops.find(h => h !== s && h.from && h.to && h.from !== h.to && h.from <= s.from && s.from <= h.to && ppl.some(p => stopPpl(h).includes(p))) : null;
+    const outOwn = host ? own.filter(t => normCity(t.from) !== normCity(s.city)) : own;
+    const retOwn = host ? own.filter(t => normCity(t.from) === normCity(s.city)) : [];
+    const outLegs = host ? legs.filter(t => normCity(t.from) !== normCity(s.city)) : legs;
+    const legDay = (relevant(outOwn)[0]?.depart || '').slice(0, 10);
     const mis = !!(legDay && s.from && legDay !== s.from);
-    rows.push({ kind: 'move', stop: s, from: prev, to: s.city, date: (s.from || legDay || '').slice(0, 10), mis, legs, own, stay: cs[0] || null, ppl, lane, zero, cont, ns });
+    rows.push({ kind: 'move', stop: s, from: host ? host.city : prev, to: s.city, date: (s.from || legDay || '').slice(0, 10), mis, legs: outLegs, own: outOwn, stay: cs[0] || null, ppl, lane, zero, cont, ns });
+    if (host) rows.push({ kind: 'ret', stop: s, host, from: s.city, to: host.city, date: (s.from || '').slice(0, 10), legs: retOwn, own: retOwn, stay: null, ppl, lane, zero: false, cont: null, ns: true });
     cs.slice(1).forEach(st => rows.push({ kind: 'extra', stop: s, from: '', to: s.city, date: st.checkin, legs: [], stay: st, ppl, lane }));
     const g = groups.find(x => x.stop === s);
     if (g) {
@@ -1418,7 +1423,7 @@ const tState = (r, mine = isMineMode()) => { if (mine) return hasTicket(r, me) ?
 const sState = (r, mine = isMineMode()) => { const st = r.stay; if (!st || st.status === 'todo') return ''; if (mine) return hasStay(st, me) ? 'on' : ''; const n = rPpl(r).filter(p => hasStay(st, p)).length; return n === rPpl(r).length ? 'on' : n ? 'part' : ''; };
 /* Черновик отметок в сводке: нажатия копятся здесь и попадают в базу только по «Сохранить» */
 const pend = new Map();   // ключ → { kind: 't' | 's' | 'mt' | 'ms', rk, mine, want, p }
-const rowKey = r => r.kind === 'move' ? 'm:' + r.stop.id : r.kind === 'home' ? 'h:' + r.at.id + ':' + r.ppl.join(',') : 'x:' + (r.stay?.id || '');
+const rowKey = r => r.kind === 'move' ? 'm:' + r.stop.id : r.kind === 'ret' ? 'r:' + r.stop.id : r.kind === 'home' ? 'h:' + r.at.id + ':' + r.ppl.join(',') : 'x:' + (r.stay?.id || '');
 function tEff(r) {
   const k = rowKey(r), e = pend.get('t|' + k), base = tState(r), n0 = covT(r);
   if (e) return { st: e.want === 'on' ? 'on' : '', p: 1, n: n0 };
@@ -1517,7 +1522,7 @@ const tagIcon = r => { const l = relevant(r.legs)[0] || r.legs[0]; return l ? (T
 const QUICK_TR = ['plane', 'train', 'ferry', 'bus', 'transfer'];
 function renderSummary() {
   sumRows = summaryRows();
-  const tRows = sumRows.filter(r => r.kind === 'move' || r.kind === 'home'), sRows = sumRows.filter(r => (r.kind === 'move' || r.kind === 'extra') && !r.ns);
+  const tRows = sumRows.filter(r => r.kind === 'move' || r.kind === 'ret' || r.kind === 'home'), sRows = sumRows.filter(r => (r.kind === 'move' || r.kind === 'extra') && !r.ns);
   const tOk = tRows.filter(r => tState(r) === 'on').length, sOk = sRows.filter(r => sState(r) === 'on').length;
   const noStay = sRows.filter(r => !(r.stay && r.stay.status !== 'todo')).reduce((a, r) => a + stayNights(r), 0);
   let h = `<div class="sumhead" style="justify-content:flex-end"><span>билеты <b>${tOk}/${tRows.length}</b> · жильё <b>${sOk}/${sRows.length}</b>${noStay ? ` · без жилья <b style="color:var(--warn)">${nights(noStay)}</b>` : ''}</span></div>
@@ -1529,7 +1534,7 @@ function renderSummary() {
     const te = r.kind === 'extra' ? null : tEff(r), se = r.kind === 'home' || r.ns ? null : sEff(r);
     h += `<div class="srow ${r.lane ? 'inl' : ''} ${r.kind === 'extra' ? 'sub' : ''} ${r.kind === 'home' && someoneOut(r) ? 'home' : ''} ${open ? 'open' : ''}" data-row="${i}" ${r.lane ? `style="--lc:${LCOL[r.lane % LCOL.length]}"` : ''}><span class="sd">${dm(r.date)}${r.mis ? '<span title="Дата билета не совпадает с маршрутом" style="color:var(--warn)">!</span>' : ''}</span><span class="sn">${label}</span>
       <span>${te ? `<button class="tgb ${te.st} ${te.p ? 'pend' : ''}" data-tt="${i}" aria-label="Билет">${te.st === 'part' ? `${te.n}/${rPpl(r).length}` : tagIcon(r)}</button>` : ''}</span>
-      <span>${se ? `<button class="tgb ${se.st} ${se.p ? 'pend' : ''}" data-st="${i}" aria-label="Жильё">🛏${n ? n + 'н' : ''}</button>` : (r.zero ? '<span class="tgn">1 день</span>' : r.cont ? '<span class="tgn">там же</span>' : '')}</span></div>`;
+      <span>${se ? `<button class="tgb ${se.st} ${se.p ? 'pend' : ''}" data-st="${i}" aria-label="Жильё">🛏${n ? n + 'н' : ''}</button>` : (r.kind === 'ret' ? '<span class="tgn">обратно</span>' : r.zero ? '<span class="tgn">1 день</span>' : r.cont ? '<span class="tgn">там же</span>' : '')}</span></div>`;
     if (open) h += rowDetail(r, i);
   });
   h += `<div class="sfoot"><button class="chip link" data-reded="">✎ Изменить маршрут</button><button class="chip" data-log>🕘 История${logNew ? ` <span class="bdg">${logNew}</span>` : ''}</button></div></div><div class="muted" style="text-align:center;margin-top:8px">${view === 'mine' && me ? 'Показано твоё. Переключи «Все», чтобы видеть, у кого чего нет' : '<span class="tgb on" style="display:inline-flex;width:auto;padding:0 6px;height:20px">у всех</span> <span class="tgb part" style="display:inline-flex;width:auto;padding:0 6px;height:20px">3/5 не у всех</span> <span class="tgb" style="display:inline-flex;width:auto;padding:0 6px;height:20px">ни у кого</span>'}</div>`;
@@ -1576,7 +1581,7 @@ function rowDetail(r, i) {
     }
     h += `<div class="ln" style="margin-top:4px">${coverHtml('t', r, i)}</div></div>`;
   }
-  if (r.kind !== 'home') {
+  if (r.kind !== 'home' && r.kind !== 'ret') {
     const canStep = r.kind === 'move' && r.stop && !r.zero && r.stop.from && r.stop.to && r.stop.to > r.stop.from;
     const stopN = r.stop?.from && r.stop?.to ? daysBetween(r.stop.from, r.stop.to) : 0;
     h += `<div class="sxb"><div class="sxb-h"><span class="sxb-t">Жильё</span>${canStep ? `<span class="step" title="Ночей в городе"><button type="button" data-stopn="${r.stop.id}|-1" aria-label="Минус ночь">−</button><span>${stopN}н</span><button type="button" data-stopn="${r.stop.id}|1" aria-label="Плюс ночь">＋</button></span>` : ''}</div>`;
@@ -1650,7 +1655,7 @@ function shiftRowDate(i, newDate, alignOnly) {
     });
     return;
   }
-  if (r.kind !== 'move' || !r.stop) return;
+  if ((r.kind !== 'move' && r.kind !== 'ret') || !r.stop) return;
   const s = data.stops[r.stop.id]; if (!s) return;
   const oldFrom = s.from, oldTo = s.to, isDay = !!(oldFrom && oldFrom === oldTo);
   const L = stopsSorted(), idx = L.findIndex(x => x.id === r.stop.id), ppl = stopPpl(s);
