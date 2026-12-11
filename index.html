@@ -1607,7 +1607,19 @@ function rowDetail(r, i) {
     h += `</div>`;
   }
   if (r.kind === 'home' && someoneOut(r) && r.at) h += `<div class="ln" style="margin-top:4px"><span class="muted">${esc(r.ppl.join(', '))} ${r.ppl.length > 1 ? 'заканчивают' : 'заканчивает'} поездку в ${esc(r.at.city)}</span>${r.at.id !== stopsSorted().pop()?.id ? `<button class="chip" data-unleave="${r.at.id}|${esc(r.ppl.join(','))}">↩ Едут дальше со всеми</button>` : ''}</div>`;
-  if (r.kind === 'move' && r.stop) h += `<div class="sxf"><button class="chip link" data-city="${r.stop.id}">Всё про ${esc(r.stop.city)} →</button><button class="chip" data-reded="${r.stop.id}">✎ Маршрут</button><button class="chip" style="color:var(--red);margin-left:auto" data-delstop="${r.stop.id}">🗑 Убрать</button></div>`;
+  if (r.kind === 'move' && r.stop) {
+    const dated = list('places').filter(p => p.day && normCity(p.city) === normCity(r.stop.city) && (!r.stop.from || p.day >= r.stop.from) && (!r.stop.to || p.day <= r.stop.to))
+      .sort((a, b) => a.day.localeCompare(b.day) || (a.time || '99:99').localeCompare(b.time || '99:99'));
+    if (dated.length) {
+      h += `<div class="sxb"><div class="sxb-h"><span class="sxb-t">Места по дням (${dated.length})</span><button class="chip link" style="padding:3px 9px;font-size:12px" data-add="places" data-city-preset="${esc(r.stop.city)}">＋ Место</button></div>`;
+      h += dated.map(p => `<div class="ln lg" data-edit="places:${p.id}"><span class="li">${(CATS[p.cat] || CATS.other)[0]}</span>
+        <div class="grow"><div class="l1">${esc(p.name)}</div>
+        <div class="muted">${fmtDW(p.day)}${p.time ? ' · ' + esc(p.time) : ''}</div></div>
+        <div class="lr"><span class="muted" style="font-size:13px">✎</span></div></div>`).join('');
+      h += `</div>`;
+    }
+    h += `<div class="sxf"><button class="chip link" data-city="${r.stop.id}">Всё про ${esc(r.stop.city)} →</button><button class="chip" data-reded="${r.stop.id}">✎ Маршрут</button><button class="chip" style="color:var(--red);margin-left:auto" data-delstop="${r.stop.id}">🗑 Убрать</button></div>`;
+  }
   return h + `</div>`;
 }
 function trQuickType(i, type) {
@@ -2436,7 +2448,7 @@ function openCity(id) {
   const i = stopsSorted().findIndex(x => x.id === id), c = CCOL[i % CCOL.length];
   const legs = legsByStop(list('transport').filter(visible)).by[id] || [];
   const stays = list('stays').filter(x => stayInStop(x, s) && visible(x));
-  const places = list('places').filter(p => p.city === s.city);
+  const places = list('places').filter(p => p.city === s.city).sort((a, b) => (a.day || '9999').localeCompare(b.day || '9999') || (a.time || '99:99').localeCompare(b.time || '99:99'));
   const notes = list('notes').filter(n => n.city === s.city).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   const n = s.from && s.to ? daysBetween(s.from, s.to) : 0;
   let h = `<div style="border-left:4px solid ${c};padding-left:12px;margin-bottom:14px"><h2 style="margin:0">${flagOf(s)} ${esc(s.city)}</h2>
