@@ -502,11 +502,13 @@ details.adv>summary::-webkit-details-marker{display:none}
 .tchips{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0}
 .tchip{border:1px solid var(--line);background:var(--bg2);color:var(--text);border-radius:999px;padding:4px 9px;font-size:12.5px;display:inline-flex;align-items:center;gap:3px;cursor:pointer}
 .tchip.on{border-color:var(--btn);background:color-mix(in srgb,var(--btn) 14%,var(--card));color:var(--btn);font-weight:600}
-.sxd-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px}
-.sxd{display:inline-flex;align-items:center;gap:6px;flex:1 1 130px;min-width:0}
-.sxd input[type=date]{height:34px!important;min-height:34px;font-size:13px;padding:0 8px;background:var(--bg2);border:1px solid var(--line);border-radius:10px;width:100%}
-.stog{display:inline-flex;background:var(--bg2);border-radius:10px;padding:2px;gap:2px;flex:none}
-.stog button{border:0;background:none;color:var(--hint);font-size:12px;font-weight:600;padding:6px 9px;border-radius:8px;cursor:pointer;white-space:nowrap}
+.sxd-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}
+.sxd{display:inline-flex;align-items:center;gap:6px;flex:1 1 135px;min-width:0}
+.sxd input[type=date]{display:flex;align-items:center;height:36px!important;min-height:36px;font-size:14px;line-height:1.2;padding:6px 10px;background:var(--bg2);border:1px solid var(--line);border-radius:10px;width:100%;font-variant-numeric:tabular-nums}
+.sxd input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}
+.sxd input[type=date]::-webkit-datetime-edit{padding:0;line-height:1.2}
+.stog{display:inline-flex;align-items:center;height:36px;background:var(--bg2);border-radius:10px;padding:3px;gap:2px;flex:none;border:1px solid var(--line)}
+.stog button{border:0;background:none;color:var(--hint);font-size:12.5px;font-weight:600;padding:0 10px;height:28px;border-radius:7px;cursor:pointer;white-space:nowrap}
 .stog button.on.todo{background:color-mix(in srgb,var(--warn) 18%,var(--card));color:var(--warn)}
 .stog button.on.ok{background:color-mix(in srgb,var(--ok) 18%,var(--card));color:var(--ok)}
 .step{display:inline-flex;align-items:center;gap:2px;background:var(--bg2);border-radius:999px;padding:2px}
