@@ -635,7 +635,7 @@ nav.six button{font-size:10px}nav.six button b{font-size:19px}
     <div class="grow"><h1 id="title">Поездка</h1><div class="sub" id="subtitle"></div></div>
     <button class="me-btn inv" id="invBtn" title="Пригласить">👥</button><button class="me-btn inv bell" id="bellBtn" title="Напоминания" hidden>🔔</button><button class="me-btn" id="meBtn"></button>
   </div>
-  <div class="hero-row"><div class="seg-hero" id="viewSeg"><button data-view="mine">👤 Мой</button><button data-view="all">👥 Общий</button></div>
+  <div class="hero-row"><div class="seg-hero" id="viewSeg"><button data-view="mine">Моё</button><button data-view="all">Все</button></div>
     <div class="grow"><div class="ready"><span id="readyLabel"></span><span id="sync"></span></div><div class="bar"><i id="readyBar" style="width:0"></i></div></div></div>
 </div></header>
 
@@ -1119,6 +1119,8 @@ function openInvite() {
     <div class="h2">В браузере</div><div class="lnk">${esc(web)}</div>
     <div class="actions" style="margin-top:0"><button class="btn" data-copy="${esc(web)}">📋 Копировать</button><button class="btn pri" id="openWeb">🌐 Открыть</button></div>
     <div class="hint-s" style="margin-top:8px">В браузере страницу можно добавить на экран «Домой». Иконка сама назовётся «${esc(title)}» и будет открывать эту поездку.</div>
+    ${BOT ? `<div class="h2">💬 Бот в чате компании</div><div class="muted" style="margin:0 4px 8px">Добавь бота в ваш групповой чат — он будет присылать общие напоминания и отвечать на <code>/next</code>, <code>/today</code>, <code>/debts</code>.</div>
+    <div class="actions" style="margin-top:0"><a class="btn pri ext" style="text-align:center" href="https://t.me/${esc(BOT)}?startgroup=connect_${esc(TRIP)}" target="_blank" rel="noopener">➕ Добавить в чат</a><button class="btn" data-copy="/connect ${esc(TRIP)}">📋 /connect</button></div>` : ''}
     <div class="h2">Участники</div><div class="muted" style="margin:0 4px">${esc(people().join(', ') || 'пока никого')} · <a href="#" data-openme>изменить</a></div>`);
   $('#sheetIn').querySelectorAll('[data-copy],#shareTg,#openWeb').forEach(b => b.addEventListener('click', () => { if (!ls.get('trip-invd-' + TRIP)) { ls.set('trip-invd-' + TRIP, '1'); render(); } }));
   if ($('#shareTg')) $('#shareTg').onclick = () => { const u = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(`Наша поездка «${title}»: маршрут, билеты, жильё`)}`; inTG ? tg.openTelegramLink(u) : window.open(u, '_blank'); };
@@ -1531,9 +1533,7 @@ function renderSummary() {
   const tRows = sumRows.filter(r => r.kind === 'move' || r.kind === 'ret' || r.kind === 'home'), sRows = sumRows.filter(r => (r.kind === 'move' || r.kind === 'extra') && !r.ns);
   const tOk = tRows.filter(r => tState(r) === 'on').length, sOk = sRows.filter(r => sState(r) === 'on').length;
   const noStay = sRows.filter(r => !(r.stay && r.stay.status !== 'todo')).reduce((a, r) => a + stayNights(r), 0);
-  const hasFork = stopsSorted().some(s => s.who?.length && s.who.length < people().length);
-  const vPill = me ? (view === 'mine' ? `<button class="chip link" style="padding:3px 9px;font-size:12px" data-view="all">👤 Только твой · показать общий</button>` : hasFork ? `<button class="chip" style="padding:3px 9px;font-size:12px" data-view="mine">👥 Общий · показать мой</button>` : '') : '';
-  let h = `<div class="sumhead" style="${vPill ? '' : 'justify-content:flex-end'}">${vPill}<span>билеты <b>${tOk}/${tRows.length}</b> · жильё <b>${sOk}/${sRows.length}</b>${noStay ? ` · без жилья <b style="color:var(--warn)">${nights(noStay)}</b>` : ''}</span></div>
+  let h = `<div class="sumhead" style="justify-content:flex-end"><span>билеты <b>${tOk}/${tRows.length}</b> · жильё <b>${sOk}/${sRows.length}</b>${noStay ? ` · без жилья <b style="color:var(--warn)">${nights(noStay)}</b>` : ''}</span></div>
     <div class="card" style="padding:8px 8px 4px"><div class="shint">Нажми метку, чтобы отметить; строку, чтобы раскрыть</div><div class="shd"><span>дата</span><span>маршрут</span><span>билет</span><span>жильё</span></div>`;
   sumRows.forEach((r, i) => {
     if (r.kind === 'mark') { h += markHtml(r); return; }
@@ -3181,25 +3181,18 @@ function noteCard(n) {
     ${url ? `<a class="lnk ext" href="${esc(url)}" target="_blank" rel="noopener"><span class="fav"><img src="https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(host(url))}" alt="" onerror="this.remove()"></span><span class="lt"><b>${esc(host(url))}</b><span>${esc(url)}</span></span></a>` : ''}
   </div></div>`;
 }
-let todoPriv = false;
 function renderNotes() {
   const notes = list('notes').filter(n => !noteCity || n.city === noteCity).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  const visTodos = list('todo').filter(x => !x.owner || (me && x.owner === me)).sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0) || (a.createdAt || 0) - (b.createdAt || 0));
-  const myTodos = me ? visTodos.filter(x => x.owner === me) : [];
-  const pubTodos = visTodos.filter(x => !x.owner);
-  let h = `<div class="seg"><button data-nseg="notes" class="${notesSeg === 'notes' ? 'on' : ''}">💬 Советы и ссылки</button><button data-nseg="todo" class="${notesSeg === 'todo' ? 'on' : ''}">✓ Дела · ${visTodos.filter(x => !x.done).length}</button></div>`;
+  const mineT = !!(view === 'mine' && me);
+  const todos = list('todo').filter(x => mineT ? x.owner === me : !x.owner).sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0) || (a.createdAt || 0) - (b.createdAt || 0));
+  let h = `<div class="seg"><button data-nseg="notes" class="${notesSeg === 'notes' ? 'on' : ''}">💬 Советы и ссылки</button><button data-nseg="todo" class="${notesSeg === 'todo' ? 'on' : ''}">✓ Дела · ${todos.filter(x => !x.done).length}</button></div>`;
   if (notesSeg === 'notes') {
     h += `<div class="hscroll"><button class="chip ${!noteCity ? 'on' : ''}" data-ncity="">Все</button>${cityNames().map(c => `<button class="chip ${noteCity === c ? 'on' : ''}" data-ncity="${esc(c)}">${esc(c)}</button>`).join('')}</div>`;
     h += composerHtml() + (notes.map(noteCard).join('') || `<div class="empty"><b>💬</b>Делитесь здесь полезным: ссылками, лайфхаками, контактами, курсом валют…</div>`);
   } else {
-    const isPriv = !!(me && todoPriv);
-    const todoRow = x => `<div class="todo ${x.done ? 'done' : ''}"><button class="ck ${x.done ? 'on' : ''}" data-todo="${x.id}">${x.done ? '✓' : ''}</button>
-      <div class="grow">${linkify(x.text)}${!x.owner && x.updatedBy ? ` <span class="muted">· ${esc(x.updatedBy)}</span>` : ''}</div><button class="x" data-deltodo="${x.id}">×</button></div>`;
-    const secCard = (title, arr, emptyTxt) => `<div class="h2">${title} <span class="muted" style="font-weight:500">${arr.filter(x => !x.done).length}</span></div><div class="card" style="padding:0">${arr.map(todoRow).join('') || `<div class="empty" style="padding:14px">${emptyTxt}</div>`}</div>`;
-    h += `<form class="composer" data-todoform><div class="row" style="margin:0"><input name="text" placeholder="${isPriv ? 'Моё личное дело…' : 'Общее дело для всех…'}" autocomplete="off" style="background:none;border:0"><button type="button" class="chip ${isPriv ? 'link' : ''}" data-todopriv style="flex:none;padding:6px 10px;font-size:12px" title="Переключить: личное или общее">${isPriv ? '🔒 Моё' : '👥 Общее'}</button><button class="btn pri" style="flex:0 0 auto;padding:9px 14px">＋</button></div></form>`;
-    const myBlk = me ? secCard('🔒 Мои дела (видно только тебе)', myTodos, 'Личных дел пока нет') : '';
-    const pubBlk = secCard('👥 Общие дела', pubTodos, 'Общих дел нет 🎉');
-    h += view === 'mine' ? myBlk + pubBlk : pubBlk + myBlk;
+    h += `<form class="composer" data-todoform><div class="row" style="margin:0"><input name="text" placeholder="${mineT ? 'Новое личное дело…' : 'Новое общее дело…'}" autocomplete="off" style="background:none;border:0"><button class="btn pri" style="flex:0 0 auto;padding:9px 16px">＋</button></div></form>
+      <div class="card" style="padding:0">${todos.map(x => `<div class="todo ${x.done ? 'done' : ''}"><button class="ck ${x.done ? 'on' : ''}" data-todo="${x.id}">${x.done ? '✓' : ''}</button>
+        <div class="grow">${linkify(x.text)}${!mineT && x.updatedBy ? ` <span class="muted">· ${esc(x.updatedBy)}</span>` : ''}</div><button class="x" data-deltodo="${x.id}">×</button></div>`).join('') || `<div class="empty">${mineT ? 'Личных дел пока нет' : 'Общих дел нет 🎉'}</div>`}</div>`;
   }
   $('#tab-notes').innerHTML = h;
 }
@@ -3467,6 +3460,19 @@ function nHtml() {
         : x.k.length === 1 && x.k[0] === 'edit' ? 'Сводка придёт, когда кто-то из участников что-нибудь изменит.'
         : 'Пока напоминать не о чем. Появятся билеты и жильё с датами, и они будут здесь.'}</div>`}</div>`;
   }
+  if (BOT) {
+    const g = nf.group;
+    h += `<div class="h2" style="margin-top:16px">💬 Бот в чате компании</div>`;
+    if (g) {
+      h += `<div class="sec" style="padding:10px 12px"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><b class="grow">✅ ${esc(g.title || 'Чат поездки')}</b><button type="button" class="chip" style="color:var(--red)" data-goff>Отключить</button></div>
+        <div class="muted" style="font-size:12.5px;margin-bottom:8px">В чате работают команды: <b>/next</b>, <b>/today</b>, <b>/debts</b>, <b>/trip</b></div>
+        ${N_KINDS.map(([k, ic, t, d]) => `<button class="nrow ${(g.k || []).includes(k) ? 'on' : ''}" data-gk="${k}"><span class="ic">${ic}</span><span class="grow"><b>${t}</b><small>${d}</small></span><span class="ck ${(g.k || []).includes(k) ? 'on' : ''}">${(g.k || []).includes(k) ? '✓' : ''}</span></button>`).join('')}</div>`;
+    } else {
+      h += `<div class="sec" style="padding:10px 12px"><div class="muted" style="font-size:13px;margin-bottom:10px">Добавь бота в общий чат друзей — туда будут приходить общие напоминания о вылетах и жилье, и заработают команды <b>/next</b>, <b>/today</b>, <b>/debts</b>.</div>
+        <div class="actions" style="margin:0"><a class="btn pri ext" style="text-align:center" href="https://t.me/${esc(BOT)}?startgroup=connect_${esc(TRIP)}" target="_blank" rel="noopener">➕ Добавить в чат</a><button type="button" class="btn" data-copy="/connect ${esc(TRIP)}">📋 /connect</button></div>
+        <div class="hint-s" style="margin:8px 2px 0">Если бот уже в чате — нажми «📋 /connect» и отправь эту команду в чат.</div></div>`;
+    }
+  }
   return h + `<div class="nstat ${nf.cls || ''}" id="nStat">${nf.stat || ''}</div>`;
 }
 function nPaint() { if (!nf) return; const inn = $('#sheetIn'), y = inn.scrollTop; inn.innerHTML = nHtml(); inn.scrollTop = y; }
@@ -3483,6 +3489,7 @@ async function openNotify() {
     if (cur.rev) return;   // пока ждали ответа, человек уже что-то нажал: его выбор новее этого ответа
     if (j.s) { nf.s = { on: 1, k: j.s.k, l: j.s.l }; nf.blocked = !!j.s.blocked; nf.next = j.next || []; }
     else { nf.s = { ...nf.s, on: 0 }; nf.next = []; }
+    nf.group = j.group || null;
     nStore(nf.s); nPaint();
   } catch (err) { console.error(err); if (nf === cur && !cur.rev) { if (nf.next === null) nf.next = []; nPaint(); nStat('Не получилось свериться с ботом. Проверь интернет', 'bad'); } }
 }
@@ -3525,6 +3532,21 @@ function notifyClick(e, T) {
     return true;
   }
   const tog = (arr, v, order) => order.filter(x => (x === v) !== arr.includes(x));
+  if ((b = T.closest('[data-gk]'))) {
+    if (!nf.group) return true;
+    nf.group.k = tog(nf.group.k || [], b.dataset.gk, N_KINDS.map(x => x[0]));
+    haptic(); nPaint(); nStat('Сохраняю настройки чата…');
+    botPost({ a: 'gset', k: nf.group.k, l: nf.group.l || ['eve', 'morn', 'h3'] }).then(j => { if (nf) nStat(j?.ok ? '✓ Настройки чата сохранены' : 'Не удалось сохранить', j?.ok ? 'good' : 'bad'); });
+    return true;
+  }
+  if (T.closest('[data-goff]')) {
+    confirmBox('Отключить общий чат от этой поездки?', ok => {
+      if (!ok || !nf) return;
+      nStat('Отключаю чат…');
+      botPost({ a: 'gset', off: 1 }).then(j => { if (!nf) return; if (j?.ok) { nf.group = null; nPaint(); nStat('Чат отключён', 'good'); } else nStat('Не удалось отключить', 'bad'); });
+    });
+    return true;
+  }
   if ((b = T.closest('[data-nk]'))) nf.s.k = tog(nf.s.k, b.dataset.nk, N_KINDS.map(x => x[0]));
   else if ((b = T.closest('[data-nl]'))) nf.s.l = tog(nf.s.l, b.dataset.nl, N_LEADS.map(x => x[0]));
   else return false;
@@ -3930,7 +3952,6 @@ document.addEventListener('click', e => {
   const pv = T.closest('[data-pview]'); if (pv) { placesView = pv.dataset.pview; mapBackDrop(); render(); return; }
   const pc = T.closest('[data-pcity]'); if (pc) { placeCity = pc.dataset.pcity; renderPlaces(); return; }
   const ns = T.closest('[data-nseg]'); if (ns) { notesSeg = ns.dataset.nseg; renderNotes(); return; }
-  if (T.closest('[data-todopriv]')) { if (!me) return openMe(true); todoPriv = !todoPriv; haptic('light'); renderNotes(); return; }
   const nc = T.closest('[data-ncity]'); if (nc) { noteCity = nc.dataset.ncity; renderNotes(); return; }
   if (T.id === 'exp') { const b = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }); const l = document.createElement('a'); l.href = URL.createObjectURL(b); l.download = `trip-${todayKey()}.json`; l.click(); return; }
   if (T.id === 'expCopy') { navigator.clipboard?.writeText(JSON.stringify(data)).then(() => toast('JSON скопирован')); return; }
@@ -3960,7 +3981,7 @@ document.addEventListener('submit', e => {
     closeSheet(); haptic('medium'); toast('Разделено на два жилья'); return; }
   if (f.matches('[data-joinlink]')) { e.preventDefault(); const v = f.elements.u.value.trim(), m = v.match(/(?:[?&](?:t|startapp)=)([A-Za-z0-9_-]{16,64})/) || v.match(/^([A-Za-z0-9_-]{16,64})$/);
     if (m) goTrip(m[1]); else toast('Не похоже на ссылку-приглашение'); return; }
-  if (f.matches('[data-todoform]')) { e.preventDefault(); const v = f.elements.text.value.trim(); if (v) { put('todo', uid(), { text: v, owner: me && todoPriv ? me : undefined, createdAt: Date.now() }); f.elements.text.value = ''; } }
+  if (f.matches('[data-todoform]')) { e.preventDefault(); const v = f.elements.text.value.trim(); if (v) { put('todo', uid(), { text: v, owner: view === 'mine' && me ? me : undefined, createdAt: Date.now() }); f.elements.text.value = ''; } }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheetOn) { e.preventDefault(); sheetGuard ? sheetGuard() : closeSheet(); } });
 document.addEventListener('change', e => {

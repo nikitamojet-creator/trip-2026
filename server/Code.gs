@@ -20,7 +20,7 @@ function doPost(e) {
   let res;
   try {
     const req = JSON.parse(e.postData.contents);
-    res = req.a === 'nget' ? notifyGet(req) : req.a === 'nset' ? notifySet(req) : send(req);
+    res = req.a === 'nget' ? notifyGet(req) : req.a === 'nset' ? notifySet(req) : req.a === 'gset' ? groupSet(req) : send(req);
   } catch (err) { res = { ok: false, error: 'bad_request' }; }
   // В журнал («Выполнения» в Apps Script) пишем только итог: без имён, id и токена.
   console.log((res.ok ? 'ok' : res.error) + (res.code ? ' ' + res.code : '') + (res.log ? ' · ' + res.log : ''));
@@ -209,11 +209,13 @@ function hookReply(e) {
     const secret = PropertiesService.getScriptProperties().getProperty('HOOK_SECRET');
     if (!secret || e.parameter.hook !== secret) return done;
     const up = JSON.parse(e.postData.contents), m = up.message;
-    if (!m || !m.chat || m.chat.type !== 'private') return done;
+    if (!m || !m.chat) return done;
     // Telegram повторяет сообщение, если не дождался ответа: на каждое отвечаем один раз.
     const cache = CacheService.getScriptCache(), key = 'u' + up.update_id;
     if (cache.get(key)) return done;
     cache.put(key, '1', 3600);
+    if (m.chat.type === 'group' || m.chat.type === 'supergroup') { hookGroup(m); return done; }
+    if (m.chat.type !== 'private') return done;
     const txt = String(m.text || '').trim();
     const start = /^\/start(?:@\w+)?(?:\s+(\S+))?/.exec(txt);
     const trip = start && start[1] && TRIP_RE.test(start[1]) ? start[1] : '';
@@ -231,6 +233,108 @@ function sendHello(chat) {
   const kb = JSON.stringify({ inline_keyboard: HELLO_KB });
   const j = tg('sendPhoto', { chat_id: chat, photo: HELLO_PIC, caption: HELLO, reply_markup: kb });
   if (!j.ok) tg('sendMessage', { chat_id: chat, text: HELLO, reply_markup: kb });
+}
+
+function pushGroupMsg(chat, trip, text) {
+  const botUrl = 'https://t.me/Ana7_Travel_bot?startapp=' + trip;
+  return tg('sendMessage', { chat_id: String(chat), text: text.slice(0, 3900),
+    reply_markup: JSON.stringify({ inline_keyboard: [[{ text: '🧭 Открыть поездку', url: botUrl }]] }) });
+}
+function extractTripId(s) {
+  s = String(s || '').trim();
+  const m = /(?:connect_|[?&](?:t|startapp)=)([A-Za-z0-9_-]{16,64})/.exec(s) || /^([A-Za-z0-9_-]{16,64})$/.exec(s);
+  return m && TRIP_RE.test(m[1]) ? m[1] : '';
+}
+function groupDebtsText(trip) {
+  const rs = UrlFetchApp.fetchAll(['meta', 'expenses'].map(function (x) { return { url: DB + '/trips/' + trip + '/' + x + '.json', muteHttpExceptions: true }; }));
+  const meta = rs[0].getResponseCode() === 200 ? JSON.parse(rs[0].getContentText()) : null;
+  const exps = rs[1].getResponseCode() === 200 ? (JSON.parse(rs[1].getContentText()) || {}) : {};
+  if (!meta) return 'Поездка не найдена.';
+  const base = (meta.money && meta.money.base) || 'RUB';
+  const bal = {}; let total = 0;
+  const add = function (k, v) { bal[k] = (bal[k] || 0) + v; };
+  Object.keys(exps).forEach(function (id) {
+    const e = exps[id]; if (!e || !e.payer) return;
+    const amt = Number(e.amount) || 0, rate = Number(e.rate) || 1, A = amt * rate;
+    if (!(A > 0)) return;
+    if (e.kind === 'tr') { if (e.recv) { add(e.payer, A); add(e.recv, -A); } return; }
+    const ppl = (e.ppl && e.ppl.length) ? e.ppl : (meta.people || []);
+    if (!ppl.length) return;
+    const sg = e.kind === 'inc' ? -1 : 1;
+    add(e.payer, sg * A); total += sg * A;
+    if (e.split === 'exact' && e.parts) {
+      ppl.forEach(function (p) { add(p, -sg * (Number(e.parts[p]) || 0) * rate); });
+    } else if (e.split === 'shares' && e.parts) {
+      const sumW = ppl.reduce(function (a, p) { return a + (Number(e.parts[p]) || 0); }, 0) || 1;
+      ppl.forEach(function (p) { add(p, -sg * A * ((Number(e.parts[p]) || 0) / sumW)); });
+    } else {
+      ppl.forEach(function (p) { add(p, -sg * (A / ppl.length)); });
+    }
+  });
+  const deb = [], cre = [];
+  Object.keys(bal).forEach(function (p) { const v = Math.round(bal[p]); if (v < -1) deb.push([p, -v]); else if (v > 1) cre.push([p, v]); });
+  const deals = [];
+  while (deb.length && cre.length) {
+    deb.sort(function (a, b) { return b[1] - a[1]; }); cre.sort(function (a, b) { return b[1] - a[1]; });
+    const d = deb[0], c = cre[0], v = Math.min(d[1], c[1]);
+    deals.push('• ' + d[0] + ' → ' + c[0] + ': ' + v.toLocaleString('ru-RU') + ' ' + base);
+    d[1] -= v; c[1] -= v;
+    if (d[1] <= 1) deb.shift(); if (c[1] <= 1) cre.shift();
+  }
+  const head = '💰 ' + (meta.title || 'Поездка') + ' · всего ' + Math.round(total).toLocaleString('ru-RU') + ' ' + base;
+  return head + '\n\n' + (deals.length ? 'Кто кому переводит:\n' + deals.join('\n') : 'Все в расчёте 🎉');
+}
+function hookGroup(m) {
+  const txt = String(m.text || '').trim(), chat = String(m.chat.id);
+  if (!txt || txt.charAt(0) !== '/') return;
+  const conn = /^\/(?:start|connect)(?:@\w+)?\s+(.+)/i.exec(txt);
+  if (conn) {
+    const trip = extractTripId(conn[1]);
+    if (!trip) { tg('sendMessage', { chat_id: chat, text: 'Не нашёл ссылку на поездку. Открой поездку в мини-приложении → 🔔 Напоминания → «📋 /connect» и отправь команду сюда.' }); return; }
+    const d = tripData(trip);
+    if (!d.meta) { tg('sendMessage', { chat_id: chat, text: 'Поездка не найдена.' }); return; }
+    const st = subsLoad(trip);
+    st.g = { id: chat, title: String(m.chat.title || 'Чат поездки').slice(0, 60), k: ['go', 'stay', 'todo', 'edit'], l: ['eve', 'morn', 'h3'] };
+    if (st.lg == null) st.lg = Date.now();
+    st.nx = 0;
+    subsSave(trip, st);
+    props().setProperty('g:' + chat, trip);
+    pushGroupMsg(chat, trip, '✅ Чат подключён к поездке «' + (d.meta.title || 'Поездка') + '»!\n\nТеперь сюда будут приходить общие напоминания, а в чате работают команды:\n• /next — ближайшие переезды и заселения\n• /today — что запланировано сегодня\n• /debts — кто кому сколько должен\n• /trip — открыть поездку\n\nНастроить уведомления чата можно в мини-приложении → 🔔 Напоминания.');
+    return;
+  }
+  const trip = props().getProperty('g:' + chat);
+  if (/^\/disconnect(?:@\w+)?$/i.test(txt)) {
+    if (trip) { const st = subsLoad(trip); if (st.g && String(st.g.id) === chat) { delete st.g; subsSave(trip, st); } props().deleteProperty('g:' + chat); }
+    tg('sendMessage', { chat_id: chat, text: 'Чат отключён от поездки.' });
+    return;
+  }
+  if (!trip) {
+    if (/^\/(?:next|today|debts|trip|connect)(?:@\w+)?$/i.test(txt)) {
+      tg('sendMessage', { chat_id: chat, text: 'Чат ещё не привязан к поездке. Открой поездку в мини-приложении → 🔔 Напоминания → «📋 /connect» и отправь команду сюда.' });
+    }
+    return;
+  }
+  if (/^\/trip(?:@\w+)?$/i.test(txt)) {
+    const d = tripData(trip);
+    pushGroupMsg(chat, trip, '🧭 Поездка «' + ((d.meta && d.meta.title) || 'Путеводитель') + '»');
+    return;
+  }
+  if (/^\/debts(?:@\w+)?$/i.test(txt)) { pushGroupMsg(chat, trip, groupDebtsText(trip)); return; }
+  if (/^\/(?:next|today)(?:@\w+)?$/i.test(txt)) {
+    const isToday = /^\/today/i.test(txt), d = tripData(trip);
+    if (!d.meta) return;
+    const z = zones(d), now = Date.now(), list = remindersFor(d, { n: '', k: ['go', 'stay'], l: ['morn', 'h3', 'eve'] }, z); z.flush();
+    const todayIso = Utilities.formatDate(new Date(now), z.of('', '') || 'Europe/Moscow', 'yyyy-MM-dd');
+    const seen = {}, items = [];
+    list.filter(function (r) { return isToday ? r.day === todayIso : r.at > now; }).forEach(function (r) {
+      const k = r.day + '|' + r.text.split('\n')[0].replace(/^(Завтра|Сегодня|Через 3 часа|Через час)\s+/i, '');
+      if (!seen[k] && items.length < 4) { seen[k] = 1; items.push(r); }
+    });
+    const title = isToday ? '📅 Сегодня (' + dayTxt(todayIso) + ')' : '🧭 Ближайшее: ' + (d.meta.title || 'Поездка');
+    const body = items.length ? items.map(function (r) { return '• ' + dayTxt(r.day) + ' — ' + r.text.split('\n')[0]; }).join('\n')
+      : (isToday ? 'На сегодня переездов и заселений нет.' : 'Ближайших переездов и заселений пока не найдено.');
+    pushGroupMsg(chat, trip, title + '\n\n' + body);
+  }
 }
 
 function sendNext(chat) {
@@ -279,7 +383,14 @@ function setupHook() {
   if (!secret) { secret = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, ''); props.setProperty('HOOK_SECRET', secret); }
   // старые неотвеченные «Запустить» сбрасываем, чтобы бот не ответил на них разом
   show('приём сообщений', tg('setWebhook', { url: EXEC_URL + '?hook=' + secret, allowed_updates: JSON.stringify(['message']), drop_pending_updates: 'true' }));
-  show('команды', tg('setMyCommands', { commands: JSON.stringify([{ command: 'start', description: 'Открыть путеводитель' }, { command: 'next', description: 'Ближайшие переезды и заселения' }]) }));
+  show('команды', tg('setMyCommands', { commands: JSON.stringify([
+    { command: 'start', description: 'Открыть путеводитель' },
+    { command: 'next', description: 'Ближайшие переезды и заселения' },
+    { command: 'today', description: 'План на сегодня' },
+    { command: 'debts', description: 'Кто кому сколько должен (в чате)' },
+    { command: 'trip', description: 'Ссылка на поездку (в чате)' },
+    { command: 'connect', description: 'Привязать чат к поездке' }
+  ]) }));
 }
 
 // Выключить ответы бота.
@@ -304,7 +415,7 @@ const SEC_TXT = { stops: 'маршрут', stays: 'жильё', transport: 'би
 
 function props() { return PropertiesService.getScriptProperties(); }
 function subsLoad(trip) { try { return JSON.parse(props().getProperty('n:' + trip)) || { u: {} }; } catch (err) { return { u: {} }; } }
-function subsSave(trip, st) { if (Object.keys(st.u).length) props().setProperty('n:' + trip, JSON.stringify(st)); else props().deleteProperty('n:' + trip); }
+function subsSave(trip, st) { if (Object.keys(st.u || {}).length || st.g) props().setProperty('n:' + trip, JSON.stringify(st)); else props().deleteProperty('n:' + trip); }
 
 // Кто прислал запрос: номер пользователя из подписанных данных Telegram.
 function whoIs(req) {
@@ -474,11 +585,28 @@ function cleanSub(x) {
 /* --- запросы из приложения --- */
 function notifyGet(req) {
   const w = whoIs(req); if (w.error) return { ok: false, error: w.error };
-  const sub = subsLoad(req.t).u[w.id];
-  if (!sub) return { ok: true, s: null, next: [] };
+  const st = subsLoad(req.t), sub = st.u[w.id];
+  const group = st.g ? { title: st.g.title || 'Чат поездки', k: st.g.k || [], l: st.g.l || [] } : null;
+  if (!sub) return { ok: true, s: null, next: [], group: group };
   let next = [];
   try { const d = tripData(req.t), z = zones(d); next = nextList(remindersFor(d, sub, z), Date.now(), 4); z.flush(); } catch (err) { /* настройки отдаём и без списка */ }
-  return { ok: true, s: { on: 1, n: sub.n, k: sub.k, l: sub.l, blocked: sub.b ? 1 : 0 }, next: next };
+  return { ok: true, s: { on: 1, n: sub.n, k: sub.k, l: sub.l, blocked: sub.b ? 1 : 0 }, next: next, group: group };
+}
+function groupSet(req) {
+  const w = whoIs(req); if (w.error) return { ok: false, error: w.error };
+  const st = subsLoad(req.t);
+  if (!st.g) return { ok: true, group: null };
+  if (req.off) {
+    props().deleteProperty('g:' + st.g.id);
+    delete st.g;
+    subsSave(req.t, st);
+    return { ok: true, group: null };
+  }
+  st.g.k = KINDS.filter(function (v) { return (req.k || []).indexOf(v) >= 0; });
+  st.g.l = LEADS.filter(function (v) { return (req.l || st.g.l || ['eve', 'morn', 'h3']).indexOf(v) >= 0; });
+  st.nx = 0;
+  subsSave(req.t, st);
+  return { ok: true, group: { title: st.g.title || 'Чат поездки', k: st.g.k, l: st.g.l } };
 }
 function notifySet(req) {
   const w = whoIs(req); if (w.error) return { ok: false, error: w.error };
@@ -519,7 +647,7 @@ function tick() {
     Object.keys(all).forEach(function (key) {
       if (key.slice(0, 2) !== 'n:') return;
       let st; try { st = JSON.parse(all[key]); } catch (err) { return; }
-      if (!st || !st.u || (st.nx && now < st.nx)) return;
+      if (!st || (!st.u && !st.g) || (st.nx && now < st.nx)) return;
       try { tickTrip(key.slice(2), st, now); } catch (err) { /* одна поездка не должна мешать остальным */ }
     });
   } finally { lock.releaseLock(); }
@@ -530,7 +658,7 @@ function tickTrip(trip, st, now) {
   st.miss = 0;
   const z = zones(d), from = Math.max(st.last || now - 600000, now - 3 * 3600000);   // после простоя старое не досылаем
   let nextDue = Infinity, wantEdits = false;
-  const ids = Object.keys(st.u).filter(function (id) { return st.u[id] && !st.u[id].b; });
+  const ids = Object.keys(st.u || {}).filter(function (id) { return st.u[id] && !st.u[id].b; });
   const say = function (id, text, what, day) {
     const j = pushMsg(id, trip, text, day);
     console.log(what + ' → Telegram: ' + (j.ok ? 'принято' : 'отказ ' + (j.error_code || '') + ' ' + (j.description || '')));
@@ -544,6 +672,18 @@ function tickTrip(trip, st, now) {
     if ((sub.k || []).indexOf('edit') >= 0) wantEdits = true;
     if (due.length) say(id, due.map(function (r) { return r.text; }).join('\n\n'), 'напоминание (событий: ' + due.length + ')', due[0].day);
   });
+  if (st.g && st.g.id && !st.g.b) {
+    const glist = remindersFor(d, { n: '', k: st.g.k || [], l: st.g.l || ['eve', 'morn', 'h3'] }, z);
+    const gdue = glist.filter(function (r) { return r.at > from && r.at <= now; });
+    const gfut = glist.filter(function (r) { return r.at > now; });
+    if (gfut.length) nextDue = Math.min(nextDue, gfut[0].at);
+    if ((st.g.k || []).indexOf('edit') >= 0) wantEdits = true;
+    if (gdue.length) {
+      const gj = pushGroupMsg(st.g.id, trip, gdue.map(function (r) { return r.text; }).join('\n\n'));
+      console.log('групповое напоминание → Telegram: ' + (gj.ok ? 'принято' : 'отказ ' + (gj.error_code || '')));
+      if (!gj.ok && (gj.error_code === 403 || gj.error_code === 400)) st.g.b = 1;
+    }
+  }
   z.flush();
   if (wantEdits) {
     if (st.lg == null) st.lg = now;
@@ -565,6 +705,18 @@ function tickTrip(trip, st, now) {
         for (let i = 0; i < lines.length; i++) { const x = lines[i]; lines[i] = x.by + ': ' + (x.op === 'add' ? '＋' : x.op === 'del' ? '−' : '✎') + ' ' + (SEC_TXT[x.sec] || 'запись') + (x.t ? ' «' + x.t + '»' : ''); }
         if (lines.length) say(id, '✏️ В поездке «' + (d.meta.title || 'Поездка') + '» изменили:\n' + lines.slice(0, 10).join('\n') + (lines.length > 10 ? '\nи ещё ' + (lines.length - 10) : ''), 'сводка изменений (строк: ' + lines.length + ')');
       });
+      if (st.g && st.g.id && !st.g.b && (st.g.k || []).indexOf('edit') >= 0) {
+        const gseen = {}, glines = [];
+        entries.forEach(function (e) {
+          e.items.forEach(function (it) {
+            const key = (e.by || '') + '|' + it.sec + '|' + it.id;
+            if (gseen[key]) { if (it.op === 'del') gseen[key].op = 'del'; return; }
+            glines.push(gseen[key] = { by: e.by || 'Кто-то', op: it.op, sec: it.sec, t: it.t });
+          });
+        });
+        for (let i = 0; i < glines.length; i++) { const x = glines[i]; glines[i] = x.by + ': ' + (x.op === 'add' ? '＋' : x.op === 'del' ? '−' : '✎') + ' ' + (SEC_TXT[x.sec] || 'запись') + (x.t ? ' «' + x.t + '»' : ''); }
+        if (glines.length) pushGroupMsg(st.g.id, trip, '✏️ В поездке «' + (d.meta.title || 'Поездка') + '» изменили:\n' + glines.slice(0, 10).join('\n') + (glines.length > 10 ? '\nи ещё ' + (glines.length - 10) : ''));
+      }
       st.lg = entries[entries.length - 1].at;
     }
   }
