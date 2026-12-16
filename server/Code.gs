@@ -534,7 +534,7 @@ function setupHook() {
   // старые неотвеченные «Запустить» сбрасываем, чтобы бот не ответил на них разом
   show('приём сообщений', tg('setWebhook', { url: EXEC_URL + '?hook=' + secret, allowed_updates: JSON.stringify(['message']), drop_pending_updates: 'true' }));
   show('команды', tg('setMyCommands', { commands: JSON.stringify([
-    { command: 'route', description: 'Весь маршрут (города, даты, вылеты)' },
+    { command: 'route', description: 'Ближайшие города маршрута (/route all — весь)' },
     { command: 'next', description: 'Ближайшие перелёты и заселения' },
     { command: 'today', description: 'Что запланировано сегодня' },
     { command: 'notify', description: 'Какие уведомления придут следующими' },
