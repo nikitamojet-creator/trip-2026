@@ -840,8 +840,9 @@ const SCHEMA = {
   options: { title: 'Вариант / ссылка', fields: [
     ['url','Ссылка (Booking, Airbnb, Aviasales, 12go…)','url',{req:1}],
     ['price','Цена','text',{ph:'8 400 ฿ за всех'}], ['note','Комментарий','textarea'] ]},
-  notes: { title: 'Заметка', fields: [
-    ['text','Текст','textarea',{req:1}], ['url','Ссылка','url'], ['city','Город','select',{options:cityOpts}] ]},
+  notes: { title: 'Заметка / документ', fields: [
+    ['text','Текст или название документа','textarea',{req:1}], ['url','Ссылка','url'], ['city','Город','select',{options:cityOpts}],
+    ['files','Файлы (страховка, виза, ваучер, фото)','file'] ]},
 };
 
 /* ---------------- data / storage ---------------- */
@@ -3164,32 +3165,37 @@ function renderMap() {
 function composerHtml(city) {
   // city задан → мы внутри города: город не выбираем, он и так понятен
   const inCity = city !== undefined;
-  const ph = inCity ? `Совет или ссылка про ${city}…` : 'Совет, ссылка, контакт, курс валют…';
+  const ph = inCity ? `Совет, ссылка или документ про ${city}…` : 'Заметка, ссылка или документ (страховка, виза…)';
   return `<form class="composer" data-composer>
     <textarea name="text" placeholder="${esc(ph)}" rows="2"></textarea>
     <div class="row">${me ? av(me) : ''}
       ${inCity ? `<input type="hidden" name="city" value="${esc(city)}"><span class="grow muted">увидят все</span>`
         : `<select name="city" title="К чему относится">${cityOpts().map(([v, l]) => `<option value="${esc(v)}" ${v === noteCity ? 'selected' : ''}>${esc(v ? '📍 ' + l : '🌏 Для всей поездки')}</option>`).join('')}</select>`}
-      <button class="btn pri" style="flex:0 0 auto;padding:9px 16px">Отправить</button></div></form>`;
+      <label class="chip" style="flex:none;padding:8px 10px;cursor:pointer" title="Прикрепить PDF или фото">📎<span data-cfn></span><input type="file" name="files" multiple accept="image/*,.pdf,application/pdf" hidden></label>
+      <button class="btn pri" style="flex:0 0 auto;padding:9px 14px">Отправить</button></div></form>`;
 }
 function noteCard(n) {
   const url = n.url || (n.text || '').match(/https?:\/\/[^\s]+/)?.[0];
   const txt = n.url ? n.text : (n.text || '').replace(url || '\u0000', '').trim();
+  const fc = filesChips(n);
   return `<div class="card note">${av(n.author || '?')}<div class="grow">
     <div class="nh"><b>${esc(n.author || 'Кто-то')}</b><span class="muted">${ago(n.createdAt)}</span>${n.city ? `<span class="badge mute" style="color:${cityColor(n.city)}">${esc(n.city)}</span>` : ''}
       <span class="grow"></span><button class="x" data-edit="notes:${n.id}" style="font-size:15px">✎</button></div>
     ${txt ? `<div class="txt pre">${linkify(txt)}</div>` : ''}
+    ${fc ? `<div class="chips" style="margin-top:6px">${fc}</div>` : ''}
     ${url ? `<a class="lnk ext" href="${esc(url)}" target="_blank" rel="noopener"><span class="fav"><img src="https://www.google.com/s2/favicons?sz=64&domain=${encodeURIComponent(host(url))}" alt="" onerror="this.remove()"></span><span class="lt"><b>${esc(host(url))}</b><span>${esc(url)}</span></span></a>` : ''}
   </div></div>`;
 }
 function renderNotes() {
-  const notes = list('notes').filter(n => !noteCity || n.city === noteCity).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  const allNotes = list('notes');
+  const fileCount = allNotes.filter(n => n.files && Object.keys(n.files).length).length;
+  const notes = allNotes.filter(n => !noteCity ? true : noteCity === '__files' ? (n.files && Object.keys(n.files).length) : n.city === noteCity).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   const mineT = !!(view === 'mine' && me);
   const todos = list('todo').filter(x => mineT ? x.owner === me : !x.owner).sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0) || (a.createdAt || 0) - (b.createdAt || 0));
-  let h = `<div class="seg"><button data-nseg="notes" class="${notesSeg === 'notes' ? 'on' : ''}">💬 Советы и ссылки</button><button data-nseg="todo" class="${notesSeg === 'todo' ? 'on' : ''}">✓ Дела · ${todos.filter(x => !x.done).length}</button></div>`;
+  let h = `<div class="seg"><button data-nseg="notes" class="${notesSeg === 'notes' ? 'on' : ''}">💬 Заметки и доки</button><button data-nseg="todo" class="${notesSeg === 'todo' ? 'on' : ''}">✓ Дела · ${todos.filter(x => !x.done).length}</button></div>`;
   if (notesSeg === 'notes') {
-    h += `<div class="hscroll"><button class="chip ${!noteCity ? 'on' : ''}" data-ncity="">Все</button>${cityNames().map(c => `<button class="chip ${noteCity === c ? 'on' : ''}" data-ncity="${esc(c)}">${esc(c)}</button>`).join('')}</div>`;
-    h += composerHtml() + (notes.map(noteCard).join('') || `<div class="empty"><b>💬</b>Делитесь здесь полезным: ссылками, лайфхаками, контактами, курсом валют…</div>`);
+    h += `<div class="hscroll"><button class="chip ${!noteCity ? 'on' : ''}" data-ncity="">Все</button><button class="chip ${noteCity === '__files' ? 'on' : ''}" data-ncity="__files">📎 Файлы${fileCount ? ' · ' + fileCount : ''}</button>${cityNames().map(c => `<button class="chip ${noteCity === c ? 'on' : ''}" data-ncity="${esc(c)}">${esc(c)}</button>`).join('')}</div>`;
+    h += composerHtml() + (notes.map(noteCard).join('') || `<div class="empty"><b>${noteCity === '__files' ? '📎' : '💬'}</b>${noteCity === '__files' ? 'Пока нет прикреплённых файлов. Нажми 📎 выше, чтобы добавить страховку, визу или общий ваучер.' : 'Делитесь здесь полезным: ссылками, лайфхаками, страховкой, визами, контактами…'}</div>`);
   } else {
     h += `<form class="composer" data-todoform><div class="row" style="margin:0"><input name="text" placeholder="${mineT ? 'Новое личное дело…' : 'Новое общее дело…'}" autocomplete="off" style="background:none;border:0"><button class="btn pri" style="flex:0 0 auto;padding:9px 16px">＋</button></div></form>
       <div class="card" style="padding:0">${todos.map(x => `<div class="todo ${x.done ? 'done' : ''}"><button class="ck ${x.done ? 'on' : ''}" data-todo="${x.id}">${x.done ? '✓' : ''}</button>
@@ -3962,10 +3968,25 @@ document.addEventListener('submit', e => {
   if (f.id === 'expForm') { e.preventDefault(); document.activeElement?.blur?.(); return; }   // «Готово» на клавиатуре только прячет её
   if (f.id === 'mSetForm') { e.preventDefault(); moneySetSave(f); return; }
   if (f.matches('[data-composer]')) {
-    e.preventDefault(); const text = f.elements.text.value.trim(); if (!text) return;
+    e.preventDefault(); const text = f.elements.text.value.trim(), picked = [...(f.elements.files?.files || [])];
+    if (!text && !picked.length) return;
     if (!me) { openMe(true); return; }
-    put('notes', uid(), { text, city: f.elements.city.value, author: author(), createdAt: Date.now() });
-    f.elements.text.value = ''; haptic('medium'); toast('Опубликовано');
+    (async () => {
+      const btn = f.querySelector('button[type=submit],button.pri');
+      let files;
+      if (picked.length) {
+        if (btn) { btn.disabled = true; btn.textContent = 'Загружаю…'; }
+        files = {};
+        try { for (const fl of picked) { const [fid, m] = await saveFile(fl); files[fid] = m; } }
+        catch (err) { toast(err.message || 'Не удалось загрузить файл'); if (btn) { btn.disabled = false; btn.textContent = 'Отправить'; } return; }
+      }
+      const cityVal = f.elements.city.value === '__files' ? '' : f.elements.city.value;
+      put('notes', uid(), { text: text || (picked.length === 1 ? picked[0].name.replace(/\.[^.]+$/, '') : 'Документы'), city: cityVal, author: author(), files, createdAt: Date.now() });
+      f.elements.text.value = ''; if (f.elements.files) f.elements.files.value = '';
+      const fn = f.querySelector('[data-cfn]'); if (fn) fn.textContent = '';
+      if (btn) { btn.disabled = false; btn.textContent = 'Отправить'; }
+      haptic('medium'); toast(picked.length ? 'Документ сохранён' : 'Опубликовано');
+    })();
   }
   if (f.matches('[data-addp]')) { e.preventDefault(); const p = f.elements.p.value.trim(); if (!p) return; if (people().includes(p)) return toast('Уже есть');
     putMeta({ ...data.meta, people: [...people(), p] }); toast(`${p} добавлен(а)`); openMe(!me); return; }
@@ -3986,6 +4007,7 @@ document.addEventListener('submit', e => {
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheetOn) { e.preventDefault(); sheetGuard ? sheetGuard() : closeSheet(); } });
 document.addEventListener('change', e => {
+  if (e.target.matches('[data-composer] input[type=file]')) { const n = e.target.files?.length || 0, sp = e.target.closest('label')?.querySelector('[data-cfn]'); if (sp) sp.textContent = n ? ' ' + n : ''; return; }
   if (e.target.matches('[data-rowdate]')) { const v = e.target.value; if (v) shiftRowDate(+e.target.dataset.rowdate, v, false); return; }
   if (e.target.id === 'imp') { const f = e.target.files[0]; if (!f) return;
     f.text().then(t => { const d = JSON.parse(t); confirmBox('Заменить все данные содержимым файла?', ok => { if (ok) { replaceAll(d); toast('Загружено'); } }); }).catch(() => toast('Файл не похож на JSON')); }
