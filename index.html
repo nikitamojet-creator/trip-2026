@@ -635,7 +635,7 @@ nav.six button{font-size:10px}nav.six button b{font-size:19px}
     <div class="grow"><h1 id="title">Поездка</h1><div class="sub" id="subtitle"></div></div>
     <button class="me-btn inv" id="invBtn" title="Пригласить">👥</button><button class="me-btn inv bell" id="bellBtn" title="Напоминания" hidden>🔔</button><button class="me-btn" id="meBtn"></button>
   </div>
-  <div class="hero-row"><div class="seg-hero" id="viewSeg"><button data-view="mine">Моё</button><button data-view="all">Все</button></div>
+  <div class="hero-row"><div class="seg-hero" id="viewSeg"><button data-view="mine">Я</button><button data-view="all">Все</button></div>
     <div class="grow"><div class="ready"><span id="readyLabel"></span><span id="sync"></span></div><div class="bar"><i id="readyBar" style="width:0"></i></div></div></div>
 </div></header>
 
@@ -1324,7 +1324,7 @@ function render() {
   ({ route: renderRoute, days: renderDays, book: renderBook, money: renderMoney, places: renderPlaces, notes: renderNotes }[tab] || renderRoute)();
   document.querySelectorAll('#nav button').forEach(x => x.classList.toggle('active', x.dataset.tab === tab));
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x.id === 'tab-' + tab));
-  $('#fab').style.display = (tab === 'places' && placesView === 'map') || tab === 'book' || tab === 'money' || (tab === 'route' && routeView === 'sum' && openRow !== null) || pend.size ? 'none' : '';
+  $('#fab').style.display = (tab === 'places' && placesView === 'map') || tab === 'book' || tab === 'money' || tab === 'notes' || (tab === 'route' && routeView === 'sum' && openRow !== null) || pend.size ? 'none' : '';
   $('#pendBar').style.display = pend.size ? 'flex' : 'none';
   if (pend.size) $('#pendN').textContent = `Изменений: ${pend.size}`;
   const pc = mode === 'fb' ? pendingCount() : 0;
@@ -3442,6 +3442,14 @@ const NKEY = 'trip-notify-' + (TRIP || 'none');
 const N_KINDS = [['go', '✈️', 'Выезды и переезды', 'рейсы, поезда, паромы, автобусы'], ['stay', '🏨', 'Жильё', 'заселение и выезд'],
   ['todo', '🔎', 'Что ещё не куплено', 'за неделю и за два дня до даты'], ['edit', '✏️', 'Что изменили другие', 'сводкой, не чаще раза в полчаса']];
 const N_LEADS = [['eve', 'Накануне вечером'], ['morn', 'Утром в этот день'], ['h3', 'За 3 часа'], ['h1', 'За час']];
+const N_CUST_RE = /^(?:m(\d{1,3})|h(\d{1,2})|d(\d{1,2}))$/;
+function nLeadLabel(k) {
+  const f = N_LEADS.find(x => x[0] === k); if (f) return f[1];
+  const m = N_CUST_RE.exec(k); if (!m) return k;
+  if (m[1]) return `За ${m[1]} мин`;
+  if (m[2]) return `За ${m[2]} ${plural(+m[2], 'час', 'часа', 'часов')}`;
+  return `За ${m[3]} ${plural(+m[3], 'день', 'дня', 'дней')}`;
+}
 const N_DEF = { on: 0, k: ['go', 'stay', 'todo'], l: ['eve', 'h3'] };
 let nf = null;
 const nCan = () => inTG && !!CFG.sendUrl && !!CFG.firebase && !!tg.initDataUnsafe?.user?.id;
@@ -3458,8 +3466,19 @@ function nHtml() {
   if (on) {
     if (!me && people().length) h += `<div class="nwarn">Не указано, кто ты в поездке, поэтому напомню обо всём. <a href="#" data-openme>Указать</a></div>`;
     h += `<div class="h2">О чём</div><div>${N_KINDS.map(([k, ic, t, d]) => `<button class="nrow ${x.k.includes(k) ? 'on' : ''}" data-nk="${k}"><span class="ic">${ic}</span><span class="grow"><b>${t}</b><small>${d}</small></span><span class="ck ${x.k.includes(k) ? 'on' : ''}">${x.k.includes(k) ? '✓' : ''}</span></button>`).join('')}</div>`;
-    if (x.k.includes('go') || x.k.includes('stay')) h += `<div class="h2">Когда</div><div class="chips nleads">${N_LEADS.map(([k, t]) => `<button class="chip ${x.l.includes(k) ? 'on' : ''}" data-nl="${k}">${t}</button>`).join('')}</div>
-      <div class="hint-s" style="margin:8px 4px 0">По местному времени города: вечером в 20:00, утром в 8:00. «За 3 часа» и «За час» работают для билетов, где указано время.</div>`;
+    if (x.k.includes('go') || x.k.includes('stay')) {
+      const baseKeys = N_LEADS.map(z => z[0]);
+      const cust = (x.l || []).filter(k => !baseKeys.includes(k) && N_CUST_RE.test(k));
+      h += `<div class="h2">Когда</div><div class="chips nleads">${N_LEADS.map(([k, t]) => `<button class="chip ${x.l.includes(k) ? 'on' : ''}" data-nl="${k}">${t}</button>`).join('')}${cust.map(k => `<button class="chip on" data-nl="${k}" title="Нажми, чтобы убрать">${nLeadLabel(k)} ×</button>`).join('')}<button class="chip link" data-nladd>＋ Своё время</button></div>`;
+      if (nf.addLead) {
+        h += `<form class="sxd-row" data-nlform style="margin:8px 0 4px;background:var(--bg2);padding:8px 10px;border-radius:12px">
+          <span class="muted" style="font-size:13px">За</span>
+          <input type="number" name="val" min="1" max="180" value="2" inputmode="numeric" style="width:68px;height:36px!important;padding:4px 8px;background:var(--card);text-align:center">
+          <select name="unit" style="width:auto;height:36px!important;padding:4px 28px 4px 10px;background-color:var(--card);font-size:14px"><option value="m">минут</option><option value="h" selected>часов</option><option value="d">дней</option></select>
+          <button class="btn pri" style="padding:0 12px;height:36px;font-size:13px">Добавить</button></form>`;
+      }
+      h += `<div class="hint-s" style="margin:8px 4px 0">По местному времени города: вечером в 20:00, утром в 8:00. Часы и минуты работают для билетов, где указано время; дни — в 10:00.</div>`;
+    }
     h += `<div class="h2">Ближайшие</div><div class="nnext">${nf.next === null ? '<div class="muted">Считаю…</div>'
       : nf.next.length ? nf.next.map(r => `<div><b>${esc(r.when)}</b><span>${esc(r.text)}</span></div>`).join('')
       : `<div class="muted">${!x.k.length ? 'Выбери выше, о чём напоминать.'
@@ -3471,9 +3490,11 @@ function nHtml() {
     const g = nf.group;
     h += `<div class="h2" style="margin-top:16px">💬 Бот в чате компании</div>`;
     if (g) {
+      const gBase = N_LEADS.map(z => z[0]), gL = g.l || ['eve', 'morn', 'h3'], gCust = gL.filter(k => !gBase.includes(k) && N_CUST_RE.test(k));
       h += `<div class="sec" style="padding:10px 12px"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><b class="grow">✅ ${esc(g.title || 'Чат поездки')}</b><button type="button" class="chip" style="color:var(--red)" data-goff>Отключить</button></div>
-        <div class="muted" style="font-size:12.5px;margin-bottom:8px">В чате работают команды: <b>/next</b>, <b>/today</b>, <b>/debts</b>, <b>/trip</b></div>
-        ${N_KINDS.map(([k, ic, t, d]) => `<button class="nrow ${(g.k || []).includes(k) ? 'on' : ''}" data-gk="${k}"><span class="ic">${ic}</span><span class="grow"><b>${t}</b><small>${d}</small></span><span class="ck ${(g.k || []).includes(k) ? 'on' : ''}">${(g.k || []).includes(k) ? '✓' : ''}</span></button>`).join('')}</div>`;
+        <div class="muted" style="font-size:12.5px;margin-bottom:8px">Команды в чате: <b>/route</b>, <b>/next</b>, <b>/today</b>, <b>/notify</b>, <b>/debts</b>, <b>/offline</b></div>
+        ${N_KINDS.map(([k, ic, t, d]) => `<button class="nrow ${(g.k || []).includes(k) ? 'on' : ''}" data-gk="${k}"><span class="ic">${ic}</span><span class="grow"><b>${t}</b><small>${d}</small></span><span class="ck ${(g.k || []).includes(k) ? 'on' : ''}">${(g.k || []).includes(k) ? '✓' : ''}</span></button>`).join('')}
+        ${(g.k || []).includes('go') || (g.k || []).includes('stay') ? `<div class="muted" style="font-size:12px;margin:10px 2px 6px">Когда слать в чат:</div><div class="chips nleads">${N_LEADS.map(([k, t]) => `<button class="chip ${gL.includes(k) ? 'on' : ''}" data-gl="${k}">${t}</button>`).join('')}${gCust.map(k => `<button class="chip on" data-gl="${k}">${nLeadLabel(k)} ×</button>`).join('')}</div>` : ''}</div>`;
     } else {
       h += `<div class="sec" style="padding:10px 12px"><div class="muted" style="font-size:13px;margin-bottom:10px">Добавь бота в общий чат друзей — туда будут приходить общие напоминания о вылетах и жилье, и заработают команды <b>/next</b>, <b>/today</b>, <b>/debts</b>.</div>
         <div class="actions" style="margin:0"><a class="btn pri ext" style="text-align:center" href="https://t.me/${esc(BOT)}?startgroup=connect_${esc(TRIP)}" target="_blank" rel="noopener">➕ Добавить в чат</a><button type="button" class="btn" data-copy="/connect ${esc(TRIP)}">📋 /connect</button></div>
@@ -3554,8 +3575,17 @@ function notifyClick(e, T) {
     });
     return true;
   }
+  if ((b = T.closest('[data-gl]'))) {
+    if (!nf.group) return true;
+    const gl = nf.group.l || ['eve', 'morn', 'h3'], v = b.dataset.gl;
+    nf.group.l = gl.includes(v) ? gl.filter(x => x !== v) : [...gl, v];
+    haptic(); nPaint(); nStat('Сохраняю настройки чата…');
+    botPost({ a: 'gset', k: nf.group.k || [], l: nf.group.l }).then(j => { if (nf) nStat(j?.ok ? '✓ Настройки чата сохранены' : 'Не удалось сохранить', j?.ok ? 'good' : 'bad'); });
+    return true;
+  }
+  if (T.closest('[data-nladd]')) { nf.addLead = !nf.addLead; haptic('light'); nPaint(); return true; }
   if ((b = T.closest('[data-nk]'))) nf.s.k = tog(nf.s.k, b.dataset.nk, N_KINDS.map(x => x[0]));
-  else if ((b = T.closest('[data-nl]'))) nf.s.l = tog(nf.s.l, b.dataset.nl, N_LEADS.map(x => x[0]));
+  else if ((b = T.closest('[data-nl]'))) { const v = b.dataset.nl; nf.s.l = nf.s.l.includes(v) ? nf.s.l.filter(x => x !== v) : [...nf.s.l, v]; }
   else return false;
   nf.rev++; haptic(); nPaint(); nStat('');
   clearTimeout(nf.tm); const cur = nf; nf.tm = setTimeout(() => { if (nf === cur && cur.s.on) nSave(false); }, 700);   // несколько нажатий подряд уходят одним запросом
@@ -4003,6 +4033,18 @@ document.addEventListener('submit', e => {
     closeSheet(); haptic('medium'); toast('Разделено на два жилья'); return; }
   if (f.matches('[data-joinlink]')) { e.preventDefault(); const v = f.elements.u.value.trim(), m = v.match(/(?:[?&](?:t|startapp)=)([A-Za-z0-9_-]{16,64})/) || v.match(/^([A-Za-z0-9_-]{16,64})$/);
     if (m) goTrip(m[1]); else toast('Не похоже на ссылку-приглашение'); return; }
+  if (f.matches('[data-nlform]')) {
+    e.preventDefault(); if (!nf) return;
+    const v = Math.round(+f.elements.val.value || 0), u = f.elements.unit.value;
+    if (u === 'm' && (v < 5 || v > 180)) return toast('Минуты: от 5 до 180');
+    if (u === 'h' && (v < 1 || v > 72)) return toast('Часы: от 1 до 72');
+    if (u === 'd' && (v < 1 || v > 14)) return toast('Дни: от 1 до 14');
+    const code = u + v;
+    if (!nf.s.l.includes(code)) nf.s.l = [...nf.s.l, code];
+    nf.addLead = false; nf.rev++; haptic(); nPaint();
+    clearTimeout(nf.tm); const cur = nf; nf.tm = setTimeout(() => { if (nf === cur && cur.s.on) nSave(false); }, 400);
+    return;
+  }
   if (f.matches('[data-todoform]')) { e.preventDefault(); const v = f.elements.text.value.trim(); if (v) { put('todo', uid(), { text: v, owner: view === 'mine' && me ? me : undefined, createdAt: Date.now() }); f.elements.text.value = ''; } }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheetOn) { e.preventDefault(); sheetGuard ? sheetGuard() : closeSheet(); } });

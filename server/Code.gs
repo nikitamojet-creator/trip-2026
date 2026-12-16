@@ -676,11 +676,17 @@ function remindersFor(d, sub, zone) {
     const dep = time ? localToUtc(date + 'T' + time, tz) : NaN;
     const arr = t.arrive && String(t.arrive).length > 10 ? String(t.arrive).slice(11, 16) : '';
     l.forEach(function (lead) {
-      let at;
+      let at, lbl = LEAD_TXT[lead];
       if (lead === 'eve') at = localToUtc(dayAdd(date, -1) + 'T20:00', tz);
       else if (lead === 'morn') { if (time && time < '09:00') return; at = localToUtc(date + 'T08:00', tz); } // ранний выезд: утреннее пришло бы слишком поздно
-      else { if (!time) return; at = dep - (lead === 'h3' ? 3 : 1) * 3600000; }
-      const lines = [g[0] + ' ' + LEAD_TXT[lead] + ' ' + g[1] + (t.number ? ' ' + t.number : '') + (time ? ' в ' + time : ''), route];
+      else {
+        const cm = /^(m|h|d)(\d{1,3})$/.exec(lead); if (!cm) return;
+        const n = Number(cm[2]);
+        if (cm[1] === 'm') { if (!time) return; at = dep - n * 60000; lbl = 'Через ' + n + ' мин'; }
+        else if (cm[1] === 'h') { if (!time) return; at = dep - n * 3600000; lbl = lbl || ('Через ' + n + ' ' + plur(n, 'час', 'часа', 'часов')); }
+        else { at = localToUtc(dayAdd(date, -n) + 'T10:00', tz); lbl = 'Через ' + n + ' ' + plur(n, 'день', 'дня', 'дней'); }
+      }
+      const lines = [g[0] + ' ' + lbl + ' ' + g[1] + (t.number ? ' ' + t.number : '') + (time ? ' в ' + time : ''), route];
       if (arr) lines.push('Прибытие в ' + arr);
       if (code) lines.push('Бронь: ' + code);
       add('go|' + same + '|' + lead, at, tz, lines.join('\n'), 2, date);
@@ -709,6 +715,11 @@ function remindersFor(d, sub, zone) {
       add('in|' + id + '|morn', localToUtc(x.checkin + 'T08:00', tz), tz, '🏨 Сегодня заселение: ' + name + where + more, 3, x.checkin);
       if (outDay) add('out|' + id + '|morn', localToUtc(outDay + 'T08:00', tz), tz, '🧳 Сегодня выезд из жилья: ' + name + where, 1, outDay);
     }
+    l.forEach(function (lead) {
+      const dm = /^d(\d{1,2})$/.exec(lead); if (!dm) return;
+      const n = Number(dm[1]);
+      add('in|' + id + '|' + lead, localToUtc(dayAdd(x.checkin, -n) + 'T10:00', tz), tz, '🏨 Через ' + n + ' ' + plur(n, 'день', 'дня', 'дней') + ' заселение: ' + name + where + more, 3, x.checkin);
+    });
   });
   out.sort(function (a, b) { return a.at - b.at || a.rank - b.rank; });
   return out;
@@ -730,9 +741,23 @@ function pushMsg(chat, trip, text, day, isHtml) {
   if (isHtml) p.parse_mode = 'HTML';
   return tg('sendMessage', p);
 }
+function cleanLeads(arr) {
+  const out = [], seen = {};
+  (arr || []).forEach(function (v) {
+    v = String(v || '');
+    if (seen[v]) return;
+    if (LEADS.indexOf(v) >= 0) { seen[v] = 1; out.push(v); return; }
+    const m = /^(m|h|d)(\d{1,3})$/.exec(v); if (!m) return;
+    const n = Number(m[2]);
+    if ((m[1] === 'm' && n >= 5 && n <= 180) || (m[1] === 'h' && n >= 1 && n <= 72) || (m[1] === 'd' && n >= 1 && n <= 14)) {
+      if (out.length < 10) { seen[v] = 1; out.push(v); }
+    }
+  });
+  return out;
+}
 function cleanSub(x) {
   x = x || {};
-  return { on: 1, n: String(x.n || '').slice(0, 40), k: KINDS.filter(function (v) { return (x.k || []).indexOf(v) >= 0; }), l: LEADS.filter(function (v) { return (x.l || []).indexOf(v) >= 0; }) };
+  return { on: 1, n: String(x.n || '').slice(0, 40), k: KINDS.filter(function (v) { return (x.k || []).indexOf(v) >= 0; }), l: cleanLeads(x.l) };
 }
 
 /* --- запросы из приложения --- */
@@ -756,7 +781,7 @@ function groupSet(req) {
     return { ok: true, group: null };
   }
   st.g.k = KINDS.filter(function (v) { return (req.k || []).indexOf(v) >= 0; });
-  st.g.l = LEADS.filter(function (v) { return (req.l || st.g.l || ['eve', 'morn', 'h3']).indexOf(v) >= 0; });
+  st.g.l = cleanLeads(req.l || st.g.l || ['eve', 'morn', 'h3']);
   st.nx = 0;
   subsSave(req.t, st);
   return { ok: true, group: { title: st.g.title || 'Чат поездки', k: st.g.k, l: st.g.l } };
