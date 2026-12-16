@@ -221,8 +221,8 @@ function hookReply(e) {
     const start = /^\/start(?:@\w+)?(?:\s+(\S+))?/.exec(txt);
     const trip = start && start[1] && TRIP_RE.test(start[1]) ? start[1] : '';
     const chat = String(m.chat.id);
-    const cmdM = /^\/(route|next|today|notify|debts|offline|trip)(?:@\w+)?$/i.exec(txt);
-    if (cmdM) { hookPrivateCmd(cmdM[1].toLowerCase(), chat); return done; }
+    const cmdM = /^\/(route|next|today|notify|debts|offline|trip)(?:@\w+)?(?:\s+(\S+))?$/i.exec(txt);
+    if (cmdM) { hookPrivateCmd(cmdM[1].toLowerCase(), chat, (cmdM[2] || '').toLowerCase()); return done; }
     if (start && !trip) { sendHello(chat); return done; }
     const text = trip ? HELLO_TRIP : HELLO_ANY;
     const button = { text: trip ? '🧭 Открыть поездку' : '🧭 Открыть путеводитель', web_app: { url: trip ? SITE + '?t=' + trip : SITE } };
@@ -237,10 +237,13 @@ function sendHello(chat) {
   if (!j.ok) tg('sendMessage', { chat_id: chat, text: HELLO, reply_markup: kb });
 }
 
-function pushGroupMsg(chat, trip, text) {
+function escH(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+function pushGroupMsg(chat, trip, text, isHtml) {
   const botUrl = 'https://t.me/Ana7_Travel_bot?startapp=' + trip;
-  return tg('sendMessage', { chat_id: String(chat), text: text.slice(0, 3900),
-    reply_markup: JSON.stringify({ inline_keyboard: [[{ text: '🧭 Открыть поездку', url: botUrl }]] }) });
+  const p = { chat_id: String(chat), text: text.slice(0, 3900),
+    reply_markup: JSON.stringify({ inline_keyboard: [[{ text: '🧭 Открыть поездку', url: botUrl }]] }) };
+  if (isHtml) p.parse_mode = 'HTML';
+  return tg('sendMessage', p);
 }
 function extractTripId(s) {
   s = String(s || '').trim();
@@ -279,11 +282,11 @@ function groupDebtsText(trip) {
   while (deb.length && cre.length) {
     deb.sort(function (a, b) { return b[1] - a[1]; }); cre.sort(function (a, b) { return b[1] - a[1]; });
     const d = deb[0], c = cre[0], v = Math.min(d[1], c[1]);
-    deals.push('• ' + d[0] + ' → ' + c[0] + ': ' + v.toLocaleString('ru-RU') + ' ' + base);
+    deals.push('• <b>' + escH(d[0]) + '</b> → <b>' + escH(c[0]) + '</b>: <code>' + v.toLocaleString('ru-RU') + ' ' + escH(base) + '</code>');
     d[1] -= v; c[1] -= v;
     if (d[1] <= 1) deb.shift(); if (c[1] <= 1) cre.shift();
   }
-  const head = '💰 ' + (meta.title || 'Поездка') + ' · всего ' + Math.round(total).toLocaleString('ru-RU') + ' ' + base;
+  const head = '💰 <b>' + escH(meta.title || 'Поездка') + '</b> · всего <code>' + Math.round(total).toLocaleString('ru-RU') + ' ' + escH(base) + '</code>';
   return head + '\n\n' + (deals.length ? 'Кто кому переводит:\n' + deals.join('\n') : 'Все в расчёте 🎉');
 }
 function upcomingEvents(d, name, z, onlyToday, limit) {
@@ -300,8 +303,9 @@ function upcomingEvents(d, name, z, onlyToday, limit) {
     const k = 't|' + date + '|' + time + '|' + norm(t.from) + '|' + norm(t.to);
     if (seen[k]) return; seen[k] = 1;
     const g = GO[t.type] || GO.other;
-    const label = g[0] + ' ' + (t.number ? t.number + ' · ' : '') + cityOf(t.from) + ' → ' + cityOf(t.to) + (t.status === 'todo' ? ' (не куплен)' : '');
-    evs.push({ day: date, time: time, at: at, rank: 1, text: '• ' + dayTxt(date) + (time ? ', ' + time : '') + ' · ' + label });
+    const isTodo = t.status === 'todo';
+    const label = (isTodo ? '⏳ ' : g[0] + ' ') + '<b>' + escH(cityOf(t.from)) + ' → ' + escH(cityOf(t.to)) + '</b>' + (t.number ? ' <i>(' + escH(t.number) + ')</i>' : '') + (isTodo ? ' <i>(не куплен)</i>' : '');
+    evs.push({ day: date, time: time, at: at, rank: 1, text: '• <code>' + dayTxt(date) + (time ? ' ' + time : '') + '</code> · ' + label });
   });
   Object.keys(d.stays || {}).forEach(function (id) {
     const x = d.stays[id]; if (!x) return;
@@ -311,7 +315,7 @@ function upcomingEvents(d, name, z, onlyToday, limit) {
       if (mine(x.who && x.who.length ? x : { who: stopWho(d, x.city, ci) })) {
         const at = localToUtc(ci + 'T14:00', z.of(x.city, ci));
         if (onlyToday || at >= now - 3600000) {
-          evs.push({ day: ci, time: '', at: at, rank: 2, text: '• ' + dayTxt(ci) + ' · 🏨 Заселение: ' + (x.name || 'жильё') + (x.city ? ', ' + x.city : '') + (x.status === 'todo' ? ' (не забронировано)' : '') });
+          evs.push({ day: ci, time: '', at: at, rank: 2, text: '• <code>' + dayTxt(ci) + '</code> · 🏨 Заселение: <b>' + escH(x.name || 'жильё') + '</b>' + (x.city ? ', ' + escH(x.city) : '') + (x.status === 'todo' ? ' <i>(не забронировано)</i>' : '') });
         }
       }
     }
@@ -319,7 +323,7 @@ function upcomingEvents(d, name, z, onlyToday, limit) {
       if (mine(x.who && x.who.length ? x : { who: stopWho(d, x.city, co) })) {
         const at = localToUtc(co + 'T11:00', z.of(x.city, co));
         if (onlyToday || at >= now - 3600000) {
-          evs.push({ day: co, time: '', at: at, rank: 0, text: '• ' + dayTxt(co) + ' · 🧳 Выезд: ' + (x.name || 'жильё') + (x.city ? ', ' + x.city : '') });
+          evs.push({ day: co, time: '', at: at, rank: 0, text: '• <code>' + dayTxt(co) + '</code> · 🧳 Выезд: <b>' + escH(x.name || 'жильё') + '</b>' + (x.city ? ', ' + escH(x.city) : '') });
         }
       }
     }
@@ -327,57 +331,92 @@ function upcomingEvents(d, name, z, onlyToday, limit) {
   evs.sort(function (a, b) { return a.day.localeCompare(b.day) || (a.time || '99:99').localeCompare(b.time || '99:99') || a.rank - b.rank; });
   return { todayIso: todayIso, items: evs.slice(0, limit || 5) };
 }
-function routeText(d, name) {
+function plur(n, a, b, c) { const m = n % 100, k = n % 10; return m >= 11 && m <= 19 ? c : k === 1 ? a : k >= 2 && k <= 4 ? b : c; }
+function routeText(d, name, showAll) {
   const mine = function (x) { return !name || !x.who || !x.who.length || x.who.indexOf(name) >= 0; };
-  const stops = Object.keys(d.stops || {}).map(function (id) { const s = d.stops[id]; return s ? Object.assign({ id: id }, s) : null; })
+  const allStops = Object.keys(d.stops || {}).map(function (id) { const s = d.stops[id]; return s ? Object.assign({ id: id }, s) : null; })
     .filter(function (s) { return s && s.city && mine(s); })
     .sort(function (a, b) { return String(a.from || '').localeCompare(String(b.from || '')) || String(a.to || '').localeCompare(String(b.to || '')); });
   const trs = Object.keys(d.transport || {}).map(function (id) { return d.transport[id]; })
     .filter(function (t) { return t && t.depart && mine(t); })
     .sort(function (a, b) { return String(a.depart || '').localeCompare(String(b.depart || '')); });
   const daysDiff = function (a, b) { return Math.round((localToUtc(b + 'T00:00', 'UTC') - localToUtc(a + 'T00:00', 'UTC')) / 86400000); };
-  const fmtLeg = function (t) {
-    const dt = String(t.depart || '').slice(0, 10), tm = String(t.depart || '').length > 10 ? String(t.depart).slice(11, 16) : '';
-    const g = GO[t.type] || GO.other;
-    return '   ' + g[0] + ' ' + dayTxt(dt) + (tm ? ', ' + tm : '') + ' · ' + (t.number ? t.number + ' ' : '') + cityOf(t.from) + ' → ' + cityOf(t.to) + (t.status === 'todo' ? ' (не куплен)' : '');
-  };
-  const lines = ['🗺 Маршрут: ' + ((d.meta && d.meta.title) || 'Поездка'), ''];
-  if (!stops.length) return lines[0] + '\n\nГорода ещё не добавлены.';
+  const todayIso = Utilities.formatDate(new Date(), 'Europe/Moscow', 'yyyy-MM-dd');
+  const title = escH((d.meta && d.meta.title) || 'Поездка');
+  if (!allStops.length) return '🗺 <b>' + title + '</b>\n\nГорода ещё не добавлены.';
+  // однодневные вылазки вкладываем под их базовый город
+  const mainStops = [], dayTrips = [];
+  allStops.forEach(function (s) {
+    const isDay = !!(s.from && s.from === s.to);
+    const host = isDay ? allStops.find(function (h) { return h !== s && h.from && h.to && h.from !== h.to && h.from <= s.from && s.from <= h.to; }) : null;
+    if (host) dayTrips.push({ stop: s, hostId: host.id });
+    else mainStops.push(s);
+  });
+  const upcoming = mainStops.filter(function (s) { return (s.to || s.from || '') >= todayIso; });
+  const pool = upcoming.length ? upcoming : mainStops;
+  const shown = showAll ? pool : pool.slice(0, 4);
+  const rest = pool.length - shown.length;
+  const lines = ['🗺 <b>' + title + '</b>' + (showAll ? '' : ' · ближайшие города')];
+  let hasTodo = false;
   const used = {};
-  stops.forEach(function (s, idx) {
+  shown.forEach(function (s) {
     const isDay = !!(s.from && s.from === s.to);
     const n = s.from && s.to && s.to > s.from ? daysDiff(s.from, s.to) : 0;
-    const rng = isDay ? dayTxt(s.from) + ' (1 день)' : (dayTxt(s.from) + (s.to ? ' – ' + dayTxt(s.to) : '') + (n ? ' · ' + n + 'н' : ''));
-    lines.push((idx + 1) + '. ' + s.city + ' · ' + rng);
-    const seen = {};
+    const legs = [];
     trs.forEach(function (t, ti) {
       if (used[ti]) return;
       const dt = String(t.depart).slice(0, 10);
-      const matchTo = norm(t.to) === norm(s.city) && (!s.from || (dt >= dayAdd(s.from, -1) && dt <= dayAdd(s.from, 1)));
-      const matchDayRet = isDay && norm(t.from) === norm(s.city) && dt === s.from;
-      if (matchTo || matchDayRet) {
-        used[ti] = 1;
-        const k = dt + '|' + String(t.depart).slice(11, 16) + '|' + norm(t.from) + '|' + norm(t.to);
-        if (!seen[k]) { seen[k] = 1; lines.push(fmtLeg(t)); }
+      if (norm(t.to) === norm(s.city) && (!s.from || (dt >= dayAdd(s.from, -1) && dt <= dayAdd(s.from, 1)))) {
+        used[ti] = 1; legs.push(t);
       }
     });
-  });
-  const homeLegs = trs.filter(function (t, ti) { return !used[ti] && (norm(t.to) === 'домой' || !stops.some(function (s) { return norm(s.city) === norm(t.to); })); });
-  if (homeLegs.length) {
-    const seenH = {};
-    lines.push('🏠 Домой:');
-    homeLegs.forEach(function (t) {
-      const k = String(t.depart).slice(0, 16) + '|' + norm(t.from) + '|' + norm(t.to);
-      if (!seenH[k]) { seenH[k] = 1; lines.push(fmtLeg(t)); }
+    const leg = legs[0];
+    lines.push('');
+    if (leg) {
+      const dt = String(leg.depart).slice(0, 10), tm = String(leg.depart).length > 10 ? String(leg.depart).slice(11, 16) : '';
+      const g = GO[leg.type] || GO.other, td = leg.status === 'todo';
+      if (td) hasTodo = true;
+      const ic = td ? '⏳' : g[0];
+      lines.push(ic + ' <code>' + dayTxt(dt) + (tm ? ' ' + tm : '') + '</code> ' + escH(cityOf(leg.from)) + ' → <b>' + escH(s.city) + '</b>' + (leg.number ? ' <i>(' + escH(leg.number) + ')</i>' : td ? ' <i>(' + g[1] + ')</i>' : ''));
+    } else {
+      lines.push('📍 <code>' + dayTxt(s.from) + '</code> <b>' + escH(s.city) + '</b>');
+    }
+    const rng = isDay ? dayTxt(s.from) + ' · 1 день' : (dayTxt(s.from) + (s.to ? ' – ' + dayTxt(s.to) : '') + (n ? ' · ' + n + ' ' + plur(n, 'ночь', 'ночи', 'ночей') : ''));
+    lines.push('   🛏 ' + rng);
+    dayTrips.filter(function (dt) { return dt.hostId === s.id; }).forEach(function (dt) {
+      const ds = dt.stop;
+      const dLegs = trs.filter(function (t) { const d0 = String(t.depart).slice(0, 10); return d0 === ds.from && (norm(t.to) === norm(ds.city) || norm(t.from) === norm(ds.city)); });
+      const anyTodo = dLegs.some(function (t) { return t.status === 'todo'; });
+      if (anyTodo) hasTodo = true;
+      const ic = dLegs.length ? (GO[dLegs[0].type] || GO.other)[0] : '🧭';
+      lines.push('   ↳ <code>' + dayTxt(ds.from) + '</code> <b>' + escH(ds.city) + '</b> <i>(1 день' + (dLegs.length ? ' · ' + ic + ' туда и обратно' : '') + (anyTodo ? ' ⏳' : '') + ')</i>');
     });
+  });
+  if (showAll || rest === 0) {
+    const homeLegs = trs.filter(function (t, ti) { return !used[ti] && (norm(t.to) === 'домой' || !allStops.some(function (s) { return norm(s.city) === norm(t.to); })); });
+    if (homeLegs.length) {
+      const seenH = {};
+      lines.push('', '🏠 <b>Обратно домой</b>');
+      homeLegs.forEach(function (t) {
+        const dt = String(t.depart).slice(0, 10), tm = String(t.depart).length > 10 ? String(t.depart).slice(11, 16) : '';
+        const k = dt + '|' + tm + '|' + norm(t.from) + '|' + norm(t.to) + '|' + (t.who || []).join(',');
+        if (seenH[k]) return; seenH[k] = 1;
+        const td = t.status === 'todo'; if (td) hasTodo = true;
+        const who = t.who && t.who.length ? t.who.join(', ') : '';
+        const meta = [who, td ? '⏳' : ''].filter(Boolean).join(' · ');
+        lines.push('   • <code>' + dayTxt(dt) + (tm ? ' ' + tm : '') + '</code> ' + escH(cityOf(t.from)) + ' → ' + escH(cityOf(t.to)) + (meta ? ' <i>(' + escH(meta) + ')</i>' : ''));
+      });
+    }
   }
+  if (rest > 0) lines.push('', '<i>… и ещё ' + rest + ' ' + plur(rest, 'город', 'города', 'городов') + ' · весь маршрут: /route all</i>');
+  if (hasTodo) lines.push('<i>⏳ — билет ещё не куплен</i>');
   return lines.join('\n');
 }
 function notifyPreviewText(d, sub, z) {
   const list = nextList(remindersFor(d, sub, z), Date.now(), 6);
-  const head = '🔔 Ближайшие уведомления от бота (' + ((d.meta && d.meta.title) || 'Поездка') + '):';
+  const head = '🔔 <b>Ближайшие уведомления от бота</b> (' + escH((d.meta && d.meta.title) || 'Поездка') + ')';
   if (!list.length) return head + '\n\nЗапланированных уведомлений пока нет. Проверь настройки в приложении → 🔔 Напоминания.';
-  return head + '\n\n' + list.map(function (r) { return '• ' + r.when + ' → ' + r.text; }).join('\n') + '\n\n(Время указано местное для города события)';
+  return head + '\n\n' + list.map(function (r) { return '• <code>' + escH(r.when) + '</code> → ' + escH(r.text); }).join('\n') + '\n\n<i>Время указано местное для города события</i>';
 }
 function sendOffline(chat, trip, title, isGroup) {
   const webUrl = SITE + '?t=' + trip;
@@ -399,9 +438,9 @@ function sendOffline(chat, trip, title, isGroup) {
   const j = tg('sendPhoto', { chat_id: String(chat), photo: OFFLINE_PIC, caption: caption, reply_markup: kb });
   if (!j.ok) tg('sendMessage', { chat_id: String(chat), text: caption, reply_markup: kb });
 }
-function handleCmd(cmd, chat, trip, sub, isGroup) {
-  const reply = function (text, day) { return isGroup ? pushGroupMsg(chat, trip, text) : pushMsg(chat, trip, text, day); };
-  if (cmd === 'debts') { reply(groupDebtsText(trip)); return; }
+function handleCmd(cmd, chat, trip, sub, isGroup, arg) {
+  const reply = function (text, day, isHtml) { return isGroup ? pushGroupMsg(chat, trip, text, isHtml) : pushMsg(chat, trip, text, day, isHtml); };
+  if (cmd === 'debts') { reply(groupDebtsText(trip), '', true); return; }
   const d = tripData(trip);
   if (!d.meta) { tg('sendMessage', { chat_id: String(chat), text: 'Поездка не найдена.' }); return; }
   const title = d.meta.title || 'Поездка';
@@ -411,19 +450,19 @@ function handleCmd(cmd, chat, trip, sub, isGroup) {
     if (isGroup && cmd === 'pin' && pj && pj.ok && pj.result && pj.result.message_id) tg('pinChatMessage', { chat_id: String(chat), message_id: pj.result.message_id, disable_notification: 'true' });
     return;
   }
-  if (cmd === 'route') { reply(routeText(d, isGroup ? '' : (sub && sub.n) || '')); return; }
+  if (cmd === 'route') { reply(routeText(d, isGroup ? '' : (sub && sub.n) || '', arg === 'all' || arg === 'весь'), '', true); return; }
   const z = zones(d);
   if (cmd === 'notify') {
     const effSub = isGroup ? { n: '', k: (sub && sub.k) || ['go', 'stay', 'todo'], l: (sub && sub.l) || ['eve', 'morn', 'h3'] } : sub;
     const txt = notifyPreviewText(d, effSub, z); z.flush();
-    reply(txt); return;
+    reply(txt, '', true); return;
   }
   if (cmd === 'next' || cmd === 'today') {
     const isToday = cmd === 'today', res = upcomingEvents(d, isGroup ? '' : (sub && sub.n) || '', z, isToday, isToday ? 10 : 6); z.flush();
-    const head = isToday ? '📅 Сегодня (' + dayTxt(res.todayIso) + ') · ' + title : '🧭 Ближайшее: ' + title;
+    const head = isToday ? '📅 <b>Сегодня (' + dayTxt(res.todayIso) + ')</b> · ' + escH(title) : '🧭 <b>Ближайшее: ' + escH(title) + '</b>';
     const body = res.items.length ? res.items.map(function (r) { return r.text; }).join('\n')
       : (isToday ? 'На сегодня переездов и заселений нет.' : 'Ближайших переездов и заселений пока не найдено.');
-    reply(head + '\n\n' + body, res.items[0] ? res.items[0].day : '');
+    reply(head + '\n\n' + body, res.items[0] ? res.items[0].day : '', true);
   }
 }
 function hookGroup(m) {
@@ -451,7 +490,7 @@ function hookGroup(m) {
     tg('sendMessage', { chat_id: chat, text: 'Чат отключён от поездки.' });
     return;
   }
-  const cmdM = /^\/(route|next|today|notify|debts|offline|trip|pin)(?:@\w+)?$/i.exec(txt);
+  const cmdM = /^\/(route|next|today|notify|debts|offline|trip|pin)(?:@\w+)?(?:\s+(\S+))?$/i.exec(txt);
   if (!cmdM) {
     if (/^\/connect(?:@\w+)?$/i.test(txt)) tg('sendMessage', { chat_id: chat, text: 'Открой поездку в мини-приложении → 🔔 Напоминания → «📋 /connect» и отправь полученную команду сюда.' });
     return;
@@ -461,10 +500,10 @@ function hookGroup(m) {
     return;
   }
   const st = subsLoad(trip);
-  handleCmd(cmdM[1].toLowerCase(), chat, trip, st.g, true);
+  handleCmd(cmdM[1].toLowerCase(), chat, trip, st.g, true, (cmdM[2] || '').toLowerCase());
 }
 
-function hookPrivateCmd(cmd, chat) {
+function hookPrivateCmd(cmd, chat, arg) {
   const all = props().getProperties(), found = [];
   Object.keys(all).forEach(function (key) {
     if (key.slice(0, 2) !== 'n:') return;
@@ -476,7 +515,7 @@ function hookPrivateCmd(cmd, chat) {
       reply_markup: JSON.stringify({ inline_keyboard: [[{ text: '🧭 Мои поездки', web_app: { url: SITE + '?home' } }]] }) });
     return;
   }
-  handleCmd(cmd, chat, found[0].trip, found[0].sub, false);
+  handleCmd(cmd, chat, found[0].trip, found[0].sub, false, arg);
 }
 
 // Проверка приветствия без отправки: картинка открывается с сайта, текст влезает в подпись к фото (до 1024 знаков).
@@ -683,12 +722,13 @@ function stopWho(d, city, date) {
 function nextList(list, now, n) {
   return list.filter(function (r) { return r.at > now; }).slice(0, n).map(function (r) { return { when: whenTxt(r.at, r.tz), text: r.text.split('\n')[0] }; });
 }
-function pushMsg(chat, trip, text, day) {
+function pushMsg(chat, trip, text, day, isHtml) {
   const row = day && /^\d{4}-\d\d-\d\d$/.test(day)
     ? [{ text: '📅 Открыть ' + dayTxt(day), web_app: { url: SITE + '?t=' + trip + '&d=' + day } }, { text: '🧭 Поездка', web_app: { url: SITE + '?t=' + trip } }]
     : [{ text: '🧭 Открыть поездку', web_app: { url: SITE + '?t=' + trip } }];
-  return tg('sendMessage', { chat_id: chat, text: text.slice(0, 3900),
-    reply_markup: JSON.stringify({ inline_keyboard: [row] }) });
+  const p = { chat_id: chat, text: text.slice(0, 3900), reply_markup: JSON.stringify({ inline_keyboard: [row] }) };
+  if (isHtml) p.parse_mode = 'HTML';
+  return tg('sendMessage', p);
 }
 function cleanSub(x) {
   x = x || {};
