@@ -284,6 +284,47 @@ function groupDebtsText(trip) {
   const head = '💰 ' + (meta.title || 'Поездка') + ' · всего ' + Math.round(total).toLocaleString('ru-RU') + ' ' + base;
   return head + '\n\n' + (deals.length ? 'Кто кому переводит:\n' + deals.join('\n') : 'Все в расчёте 🎉');
 }
+function upcomingEvents(d, name, z, onlyToday, limit) {
+  const now = Date.now(), evs = [], seen = {};
+  const todayIso = Utilities.formatDate(new Date(now), z.of('', '') || 'Europe/Moscow', 'yyyy-MM-dd');
+  const mine = function (x) { return !name || !x.who || !x.who.length || x.who.indexOf(name) >= 0; };
+  Object.keys(d.transport || {}).forEach(function (id) {
+    const t = d.transport[id]; if (!t || !t.depart || !mine(t)) return;
+    const date = String(t.depart).slice(0, 10), time = String(t.depart).length > 10 ? String(t.depart).slice(11, 16) : '';
+    if (!/^\d{4}-\d\d-\d\d$/.test(date)) return;
+    if (onlyToday ? date !== todayIso : date < todayIso) return;
+    const tz = z.of(t.from, date), at = localToUtc(date + 'T' + (time || '23:59'), tz);
+    if (!onlyToday && at < now - 1800000) return;
+    const k = 't|' + date + '|' + time + '|' + norm(t.from) + '|' + norm(t.to);
+    if (seen[k]) return; seen[k] = 1;
+    const g = GO[t.type] || GO.other;
+    const label = g[0] + ' ' + (t.number ? t.number + ' · ' : '') + cityOf(t.from) + ' → ' + cityOf(t.to) + (t.status === 'todo' ? ' (не куплен)' : '');
+    evs.push({ day: date, time: time, at: at, rank: 1, text: '• ' + dayTxt(date) + (time ? ', ' + time : '') + ' · ' + label });
+  });
+  Object.keys(d.stays || {}).forEach(function (id) {
+    const x = d.stays[id]; if (!x) return;
+    const ci = /^\d{4}-\d\d-\d\d$/.test(String(x.checkin || '')) ? x.checkin : '';
+    const co = /^\d{4}-\d\d-\d\d$/.test(String(x.checkout || '')) ? x.checkout : '';
+    if (ci && (onlyToday ? ci === todayIso : ci >= todayIso)) {
+      if (mine(x.who && x.who.length ? x : { who: stopWho(d, x.city, ci) })) {
+        const at = localToUtc(ci + 'T14:00', z.of(x.city, ci));
+        if (onlyToday || at >= now - 3600000) {
+          evs.push({ day: ci, time: '', at: at, rank: 2, text: '• ' + dayTxt(ci) + ' · 🏨 Заселение: ' + (x.name || 'жильё') + (x.city ? ', ' + x.city : '') + (x.status === 'todo' ? ' (не забронировано)' : '') });
+        }
+      }
+    }
+    if (co && x.status !== 'todo' && (onlyToday ? co === todayIso : co >= todayIso)) {
+      if (mine(x.who && x.who.length ? x : { who: stopWho(d, x.city, co) })) {
+        const at = localToUtc(co + 'T11:00', z.of(x.city, co));
+        if (onlyToday || at >= now - 3600000) {
+          evs.push({ day: co, time: '', at: at, rank: 0, text: '• ' + dayTxt(co) + ' · 🧳 Выезд: ' + (x.name || 'жильё') + (x.city ? ', ' + x.city : '') });
+        }
+      }
+    }
+  });
+  evs.sort(function (a, b) { return a.day.localeCompare(b.day) || (a.time || '99:99').localeCompare(b.time || '99:99') || a.rank - b.rank; });
+  return { todayIso: todayIso, items: evs.slice(0, limit || 5) };
+}
 function hookGroup(m) {
   const txt = String(m.text || '').trim(), chat = String(m.chat.id);
   if (!txt || txt.charAt(0) !== '/') return;
@@ -325,22 +366,16 @@ function hookGroup(m) {
   if (/^\/(?:next|today)(?:@\w+)?$/i.test(txt)) {
     const isToday = /^\/today/i.test(txt), d = tripData(trip);
     if (!d.meta) return;
-    const z = zones(d), now = Date.now(), list = remindersFor(d, { n: '', k: ['go', 'stay'], l: ['morn', 'h3', 'eve'] }, z); z.flush();
-    const todayIso = Utilities.formatDate(new Date(now), z.of('', '') || 'Europe/Moscow', 'yyyy-MM-dd');
-    const seen = {}, items = [];
-    list.filter(function (r) { return isToday ? r.day === todayIso : r.at > now; }).forEach(function (r) {
-      const k = r.day + '|' + r.text.split('\n')[0].replace(/^(Завтра|Сегодня|Через 3 часа|Через час)\s+/i, '');
-      if (!seen[k] && items.length < 4) { seen[k] = 1; items.push(r); }
-    });
-    const title = isToday ? '📅 Сегодня (' + dayTxt(todayIso) + ')' : '🧭 Ближайшее: ' + (d.meta.title || 'Поездка');
-    const body = items.length ? items.map(function (r) { return '• ' + dayTxt(r.day) + ' — ' + r.text.split('\n')[0]; }).join('\n')
+    const z = zones(d), res = upcomingEvents(d, '', z, isToday, 5); z.flush();
+    const title = isToday ? '📅 Сегодня (' + dayTxt(res.todayIso) + ')' : '🧭 Ближайшее: ' + (d.meta.title || 'Поездка');
+    const body = res.items.length ? res.items.map(function (r) { return r.text; }).join('\n')
       : (isToday ? 'На сегодня переездов и заселений нет.' : 'Ближайших переездов и заселений пока не найдено.');
     pushGroupMsg(chat, trip, title + '\n\n' + body);
   }
 }
 
 function sendNext(chat) {
-  const all = props().getProperties(), now = Date.now(), found = [];
+  const all = props().getProperties(), found = [];
   Object.keys(all).forEach(function (key) {
     if (key.slice(0, 2) !== 'n:') return;
     let st; try { st = JSON.parse(all[key]); } catch (err) { return; }
@@ -356,13 +391,10 @@ function sendNext(chat) {
   found.forEach(function (f) {
     try {
       const d = tripData(f.trip); if (!d.meta) return;
-      const z = zones(d), list = remindersFor(d, { n: f.sub.n, k: ['go', 'stay'], l: ['morn', 'h3', 'eve'] }, z); z.flush();
-      const fut = list.filter(function (r) { return r.at > now; });
-      const seenDay = {}, items = [];
-      fut.forEach(function (r) { const k = r.day + '|' + r.text.split('\n')[0].replace(/^(Завтра|Сегодня|Через 3 часа|Через час)\s+/i, ''); if (!seenDay[k] && items.length < 3) { seenDay[k] = 1; items.push(r); } });
-      if (items.length) {
-        if (!firstDay && items[0].day) { firstTrip = f.trip; firstDay = items[0].day; }
-        blocks.push('🧭 ' + (d.meta.title || 'Поездка') + '\n' + items.map(function (r) { return '• ' + dayTxt(r.day) + ' — ' + r.text.split('\n')[0]; }).join('\n'));
+      const z = zones(d), res = upcomingEvents(d, f.sub.n, z, false, 4); z.flush();
+      if (res.items.length) {
+        if (!firstDay && res.items[0].day) { firstTrip = f.trip; firstDay = res.items[0].day; }
+        blocks.push('🧭 ' + (d.meta.title || 'Поездка') + '\n' + res.items.map(function (r) { return r.text; }).join('\n'));
       }
     } catch (err) {}
   });
