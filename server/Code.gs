@@ -199,6 +199,7 @@ const HELLO = [
   'Бесплатно и без регистрации.',
 ].join('\n');
 const HELLO_KB = [[{ text: '✈️ Создать поездку', web_app: { url: SITE + '?new' } }], [{ text: '🧭 Мои поездки', web_app: { url: SITE + '?home' } }]];
+const OFFLINE_PIC = SITE + 'offline-guide.jpg?v=1';
 const HELLO_TRIP = 'Привет! Тебя позвали в поездку. Нажми кнопку ниже: она откроется и останется в твоём списке поездок.';
 const HELLO_ANY = 'Отвечать на сообщения я не умею, зато открываю путеводитель. Нажми кнопку ниже.';
 
@@ -220,7 +221,8 @@ function hookReply(e) {
     const start = /^\/start(?:@\w+)?(?:\s+(\S+))?/.exec(txt);
     const trip = start && start[1] && TRIP_RE.test(start[1]) ? start[1] : '';
     const chat = String(m.chat.id);
-    if (/^\/(?:next|today)(?:@\w+)?$/i.test(txt)) { sendNext(chat); return done; }
+    const cmdM = /^\/(route|next|today|notify|debts|offline|trip)(?:@\w+)?$/i.exec(txt);
+    if (cmdM) { hookPrivateCmd(cmdM[1].toLowerCase(), chat); return done; }
     if (start && !trip) { sendHello(chat); return done; }
     const text = trip ? HELLO_TRIP : HELLO_ANY;
     const button = { text: trip ? '🧭 Открыть поездку' : '🧭 Открыть путеводитель', web_app: { url: trip ? SITE + '?t=' + trip : SITE } };
@@ -325,6 +327,105 @@ function upcomingEvents(d, name, z, onlyToday, limit) {
   evs.sort(function (a, b) { return a.day.localeCompare(b.day) || (a.time || '99:99').localeCompare(b.time || '99:99') || a.rank - b.rank; });
   return { todayIso: todayIso, items: evs.slice(0, limit || 5) };
 }
+function routeText(d, name) {
+  const mine = function (x) { return !name || !x.who || !x.who.length || x.who.indexOf(name) >= 0; };
+  const stops = Object.keys(d.stops || {}).map(function (id) { const s = d.stops[id]; return s ? Object.assign({ id: id }, s) : null; })
+    .filter(function (s) { return s && s.city && mine(s); })
+    .sort(function (a, b) { return String(a.from || '').localeCompare(String(b.from || '')) || String(a.to || '').localeCompare(String(b.to || '')); });
+  const trs = Object.keys(d.transport || {}).map(function (id) { return d.transport[id]; })
+    .filter(function (t) { return t && t.depart && mine(t); })
+    .sort(function (a, b) { return String(a.depart || '').localeCompare(String(b.depart || '')); });
+  const daysDiff = function (a, b) { return Math.round((localToUtc(b + 'T00:00', 'UTC') - localToUtc(a + 'T00:00', 'UTC')) / 86400000); };
+  const fmtLeg = function (t) {
+    const dt = String(t.depart || '').slice(0, 10), tm = String(t.depart || '').length > 10 ? String(t.depart).slice(11, 16) : '';
+    const g = GO[t.type] || GO.other;
+    return '   ' + g[0] + ' ' + dayTxt(dt) + (tm ? ', ' + tm : '') + ' · ' + (t.number ? t.number + ' ' : '') + cityOf(t.from) + ' → ' + cityOf(t.to) + (t.status === 'todo' ? ' (не куплен)' : '');
+  };
+  const lines = ['🗺 Маршрут: ' + ((d.meta && d.meta.title) || 'Поездка'), ''];
+  if (!stops.length) return lines[0] + '\n\nГорода ещё не добавлены.';
+  const used = {};
+  stops.forEach(function (s, idx) {
+    const isDay = !!(s.from && s.from === s.to);
+    const n = s.from && s.to && s.to > s.from ? daysDiff(s.from, s.to) : 0;
+    const rng = isDay ? dayTxt(s.from) + ' (1 день)' : (dayTxt(s.from) + (s.to ? ' – ' + dayTxt(s.to) : '') + (n ? ' · ' + n + 'н' : ''));
+    lines.push((idx + 1) + '. ' + s.city + ' · ' + rng);
+    const seen = {};
+    trs.forEach(function (t, ti) {
+      if (used[ti]) return;
+      const dt = String(t.depart).slice(0, 10);
+      const matchTo = norm(t.to) === norm(s.city) && (!s.from || (dt >= dayAdd(s.from, -1) && dt <= dayAdd(s.from, 1)));
+      const matchDayRet = isDay && norm(t.from) === norm(s.city) && dt === s.from;
+      if (matchTo || matchDayRet) {
+        used[ti] = 1;
+        const k = dt + '|' + String(t.depart).slice(11, 16) + '|' + norm(t.from) + '|' + norm(t.to);
+        if (!seen[k]) { seen[k] = 1; lines.push(fmtLeg(t)); }
+      }
+    });
+  });
+  const homeLegs = trs.filter(function (t, ti) { return !used[ti] && (norm(t.to) === 'домой' || !stops.some(function (s) { return norm(s.city) === norm(t.to); })); });
+  if (homeLegs.length) {
+    const seenH = {};
+    lines.push('🏠 Домой:');
+    homeLegs.forEach(function (t) {
+      const k = String(t.depart).slice(0, 16) + '|' + norm(t.from) + '|' + norm(t.to);
+      if (!seenH[k]) { seenH[k] = 1; lines.push(fmtLeg(t)); }
+    });
+  }
+  return lines.join('\n');
+}
+function notifyPreviewText(d, sub, z) {
+  const list = nextList(remindersFor(d, sub, z), Date.now(), 6);
+  const head = '🔔 Ближайшие уведомления от бота (' + ((d.meta && d.meta.title) || 'Поездка') + '):';
+  if (!list.length) return head + '\n\nЗапланированных уведомлений пока нет. Проверь настройки в приложении → 🔔 Напоминания.';
+  return head + '\n\n' + list.map(function (r) { return '• ' + r.when + ' → ' + r.text; }).join('\n') + '\n\n(Время указано местное для города события)';
+}
+function sendOffline(chat, trip, title, isGroup) {
+  const webUrl = SITE + '?t=' + trip;
+  const caption = [
+    '📴 Как сделать путеводитель «' + (title || 'Поездка') + '» доступным без интернета:',
+    '',
+    '1️⃣ Нажми «🌐 Открыть в браузере» ниже (на iPhone — Safari, на Android — Chrome).',
+    '2️⃣ Добавь страницу на экран «Домой»:',
+    '   • iPhone: кнопка «Поделиться» ⬆️ → «На экран „Домой“» → «Добавить»',
+    '   • Android: меню ⋮ → «Добавить на главный экран» → «Установить»',
+    '3️⃣ Открой иконку один раз с интернетом — маршрут, билеты, жильё и расходы сохранятся в телефоне и будут открываться даже в авиарежиме ✈️',
+    '',
+    '🔗 Прямая ссылка: ' + webUrl
+  ].join('\n');
+  const openBtn = isGroup
+    ? { text: '🧭 Открыть в Telegram', url: 'https://t.me/Ana7_Travel_bot?startapp=' + trip }
+    : { text: '🧭 Открыть в Telegram', web_app: { url: webUrl } };
+  const kb = JSON.stringify({ inline_keyboard: [[{ text: '🌐 Открыть в браузере', url: webUrl }], [openBtn]] });
+  const j = tg('sendPhoto', { chat_id: String(chat), photo: OFFLINE_PIC, caption: caption, reply_markup: kb });
+  if (!j.ok) tg('sendMessage', { chat_id: String(chat), text: caption, reply_markup: kb });
+}
+function handleCmd(cmd, chat, trip, sub, isGroup) {
+  const reply = function (text, day) { return isGroup ? pushGroupMsg(chat, trip, text) : pushMsg(chat, trip, text, day); };
+  if (cmd === 'debts') { reply(groupDebtsText(trip)); return; }
+  const d = tripData(trip);
+  if (!d.meta) { tg('sendMessage', { chat_id: String(chat), text: 'Поездка не найдена.' }); return; }
+  const title = d.meta.title || 'Поездка';
+  if (cmd === 'offline') { sendOffline(chat, trip, title, isGroup); return; }
+  if (cmd === 'trip' || cmd === 'pin') {
+    const pj = reply('🧭 Поездка «' + title + '»');
+    if (isGroup && cmd === 'pin' && pj && pj.ok && pj.result && pj.result.message_id) tg('pinChatMessage', { chat_id: String(chat), message_id: pj.result.message_id, disable_notification: 'true' });
+    return;
+  }
+  if (cmd === 'route') { reply(routeText(d, isGroup ? '' : (sub && sub.n) || '')); return; }
+  const z = zones(d);
+  if (cmd === 'notify') {
+    const effSub = isGroup ? { n: '', k: (sub && sub.k) || ['go', 'stay', 'todo'], l: (sub && sub.l) || ['eve', 'morn', 'h3'] } : sub;
+    const txt = notifyPreviewText(d, effSub, z); z.flush();
+    reply(txt); return;
+  }
+  if (cmd === 'next' || cmd === 'today') {
+    const isToday = cmd === 'today', res = upcomingEvents(d, isGroup ? '' : (sub && sub.n) || '', z, isToday, isToday ? 10 : 6); z.flush();
+    const head = isToday ? '📅 Сегодня (' + dayTxt(res.todayIso) + ') · ' + title : '🧭 Ближайшее: ' + title;
+    const body = res.items.length ? res.items.map(function (r) { return r.text; }).join('\n')
+      : (isToday ? 'На сегодня переездов и заселений нет.' : 'Ближайших переездов и заселений пока не найдено.');
+    reply(head + '\n\n' + body, res.items[0] ? res.items[0].day : '');
+  }
+}
 function hookGroup(m) {
   const txt = String(m.text || '').trim(), chat = String(m.chat.id);
   if (!txt || txt.charAt(0) !== '/') return;
@@ -340,7 +441,7 @@ function hookGroup(m) {
     st.nx = 0;
     subsSave(trip, st);
     props().setProperty('g:' + chat, trip);
-    const pj = pushGroupMsg(chat, trip, '✅ Чат подключён к поездке «' + (d.meta.title || 'Поездка') + '»!\n\nТеперь сюда будут приходить общие напоминания, а в чате работают команды:\n• /next — ближайшие переезды и заселения\n• /today — что запланировано сегодня\n• /debts — кто кому сколько должен\n• /trip — открыть поездку\n\nНастроить уведомления чата можно в мини-приложении → 🔔 Напоминания.');
+    const pj = pushGroupMsg(chat, trip, '✅ Чат подключён к поездке «' + (d.meta.title || 'Поездка') + '»!\n\nКоманды в чате:\n• /route — весь маршрут (города, даты, вылеты)\n• /next — ближайшие переезды и заселения\n• /today — что запланировано сегодня\n• /notify — какие уведомления придут следующими\n• /debts — кто кому сколько должен\n• /offline — инструкция как сделать офлайн\n• /trip — открыть поездку');
     if (pj && pj.ok && pj.result && pj.result.message_id) tg('pinChatMessage', { chat_id: chat, message_id: pj.result.message_id, disable_notification: 'true' });
     return;
   }
@@ -350,31 +451,20 @@ function hookGroup(m) {
     tg('sendMessage', { chat_id: chat, text: 'Чат отключён от поездки.' });
     return;
   }
+  const cmdM = /^\/(route|next|today|notify|debts|offline|trip|pin)(?:@\w+)?$/i.exec(txt);
+  if (!cmdM) {
+    if (/^\/connect(?:@\w+)?$/i.test(txt)) tg('sendMessage', { chat_id: chat, text: 'Открой поездку в мини-приложении → 🔔 Напоминания → «📋 /connect» и отправь полученную команду сюда.' });
+    return;
+  }
   if (!trip) {
-    if (/^\/(?:next|today|debts|trip|connect)(?:@\w+)?$/i.test(txt)) {
-      tg('sendMessage', { chat_id: chat, text: 'Чат ещё не привязан к поездке. Открой поездку в мини-приложении → 🔔 Напоминания → «📋 /connect» и отправь команду сюда.' });
-    }
+    tg('sendMessage', { chat_id: chat, text: 'Чат ещё не привязан к поездке. Открой поездку в мини-приложении → 🔔 Напоминания → «📋 /connect» и отправь команду сюда.' });
     return;
   }
-  if (/^\/(?:trip|pin)(?:@\w+)?$/i.test(txt)) {
-    const d = tripData(trip);
-    const pj = pushGroupMsg(chat, trip, '🧭 Поездка «' + ((d.meta && d.meta.title) || 'Путеводитель') + '»');
-    if (/^\/pin/i.test(txt) && pj && pj.ok && pj.result && pj.result.message_id) tg('pinChatMessage', { chat_id: chat, message_id: pj.result.message_id, disable_notification: 'true' });
-    return;
-  }
-  if (/^\/debts(?:@\w+)?$/i.test(txt)) { pushGroupMsg(chat, trip, groupDebtsText(trip)); return; }
-  if (/^\/(?:next|today)(?:@\w+)?$/i.test(txt)) {
-    const isToday = /^\/today/i.test(txt), d = tripData(trip);
-    if (!d.meta) return;
-    const z = zones(d), res = upcomingEvents(d, '', z, isToday, 5); z.flush();
-    const title = isToday ? '📅 Сегодня (' + dayTxt(res.todayIso) + ')' : '🧭 Ближайшее: ' + (d.meta.title || 'Поездка');
-    const body = res.items.length ? res.items.map(function (r) { return r.text; }).join('\n')
-      : (isToday ? 'На сегодня переездов и заселений нет.' : 'Ближайших переездов и заселений пока не найдено.');
-    pushGroupMsg(chat, trip, title + '\n\n' + body);
-  }
+  const st = subsLoad(trip);
+  handleCmd(cmdM[1].toLowerCase(), chat, trip, st.g, true);
 }
 
-function sendNext(chat) {
+function hookPrivateCmd(cmd, chat) {
   const all = props().getProperties(), found = [];
   Object.keys(all).forEach(function (key) {
     if (key.slice(0, 2) !== 'n:') return;
@@ -382,24 +472,11 @@ function sendNext(chat) {
     if (st && st.u && st.u[chat]) found.push({ trip: key.slice(2), sub: st.u[chat] });
   });
   if (!found.length) {
-    tg('sendMessage', { chat_id: chat, text: 'Пока не вижу включённых напоминаний. Открой поездку и нажми 🔔 в шапке — тогда смогу показывать ближайшие выезды прямо здесь.',
+    tg('sendMessage', { chat_id: chat, text: 'Пока не вижу твоей активной поездки. Открой поездку и включи 🔔 Напоминания в шапке — тогда все команды заработают и в личке.',
       reply_markup: JSON.stringify({ inline_keyboard: [[{ text: '🧭 Мои поездки', web_app: { url: SITE + '?home' } }]] }) });
     return;
   }
-  const blocks = [];
-  let firstTrip = found[0].trip, firstDay = '';
-  found.forEach(function (f) {
-    try {
-      const d = tripData(f.trip); if (!d.meta) return;
-      const z = zones(d), res = upcomingEvents(d, f.sub.n, z, false, 4); z.flush();
-      if (res.items.length) {
-        if (!firstDay && res.items[0].day) { firstTrip = f.trip; firstDay = res.items[0].day; }
-        blocks.push('🧭 ' + (d.meta.title || 'Поездка') + '\n' + res.items.map(function (r) { return r.text; }).join('\n'));
-      }
-    } catch (err) {}
-  });
-  const text = blocks.length ? blocks.join('\n\n') : 'Ближайших выездов и заселений пока не найдено.';
-  pushMsg(chat, firstTrip, text, firstDay);
+  handleCmd(cmd, chat, found[0].trip, found[0].sub, false);
 }
 
 // Проверка приветствия без отправки: картинка открывается с сайта, текст влезает в подпись к фото (до 1024 знаков).
@@ -418,11 +495,13 @@ function setupHook() {
   // старые неотвеченные «Запустить» сбрасываем, чтобы бот не ответил на них разом
   show('приём сообщений', tg('setWebhook', { url: EXEC_URL + '?hook=' + secret, allowed_updates: JSON.stringify(['message']), drop_pending_updates: 'true' }));
   show('команды', tg('setMyCommands', { commands: JSON.stringify([
-    { command: 'start', description: 'Открыть путеводитель' },
-    { command: 'next', description: 'Ближайшие переезды и заселения' },
-    { command: 'today', description: 'План на сегодня' },
-    { command: 'debts', description: 'Кто кому сколько должен (в чате)' },
-    { command: 'trip', description: 'Ссылка на поездку (в чате)' },
+    { command: 'route', description: 'Весь маршрут (города, даты, вылеты)' },
+    { command: 'next', description: 'Ближайшие перелёты и заселения' },
+    { command: 'today', description: 'Что запланировано сегодня' },
+    { command: 'notify', description: 'Какие уведомления придут следующими' },
+    { command: 'debts', description: 'Кто кому сколько должен' },
+    { command: 'offline', description: 'Как сделать приложение офлайн' },
+    { command: 'trip', description: 'Открыть поездку' },
     { command: 'connect', description: 'Привязать чат к поездке' }
   ]) }));
 }
