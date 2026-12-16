@@ -2264,8 +2264,8 @@ function schGraph(stops, trs) {
     preds.forEach(p => { const own = legs.filter(t => normCity(t.from) === normCity(p.city));
       edges.push({ a: node(p.city), b: node(x.city), date: x.from, ppl: stopPpl(x).filter(q => stopPpl(p).includes(q)), join, ...info(own.length || preds.length > 1 ? own : legs) }); });
   });
-  if (homeN) groups.forEach(g => edges.push({ a: node(g.stop.city), b: homeN, date: (g.stop.to || g.legs[0]?.depart || '').slice(0, 10), ppl: g.ppl, early: !g.fin, back: true, ...info(g.legs) }));
-  edges.forEach(e => { e.part = e.ppl.length && e.ppl.length < all; e.side = e.part && !e.back && e.b.stops.some(x => stops.some(o => o !== x && overl(x, o) && disj(x, o))); });
+  if (homeN) groups.filter(g => !mineOnly() || g.ppl.includes(me)).forEach(g => edges.push({ a: node(g.stop.city), b: homeN, date: (g.stop.to || g.legs[0]?.depart || '').slice(0, 10), ppl: mineOnly() ? [me] : g.ppl, early: !g.fin && !mineOnly(), back: true, ...info(g.legs) }));
+  edges.forEach(e => { e.part = !mineOnly() && e.ppl.length && e.ppl.length < all; e.side = e.part && !e.back && e.b.stops.some(x => stops.some(o => o !== x && overl(x, o) && disj(x, o))); });
   return { nodes: [...nodes.values()], edges, homeN };
 }
 // Расстановка: по каждой оси большие промежутки сжимаем, маленькие растягиваем (порядок сторон света сохраняется),
@@ -3145,17 +3145,18 @@ function renderMap() {
   layer.clearLayers();
   const pts = [];
   const pin = (lat, lng, html, pop) => { layer.addLayer(L.marker([lat, lng], { icon: L.divIcon({ className: '', html, iconSize: [26, 26], iconAnchor: [13, 13] }) }).bindPopup(pop)); pts.push([lat, lng]); };
-  const stops = stopsSorted().filter(s => s.lat != null);
-  for (const b of stops) for (const a of prevStops(b).filter(x => x.lat != null)) {
+  const mineM = mineOnly(), allStops = stopsSorted().filter(s => !mineM || stopPpl(s).includes(me));
+  const stops = allStops.filter(s => s.lat != null), myCities = new Set(allStops.map(s => normCity(s.city)));
+  for (const b of stops) for (const a of prevStops(b, mineM ? [me] : null).filter(x => x.lat != null)) {
     layer.addLayer(L.polyline([[a.lat, a.lng], [b.lat, b.lng]], { color: '#ff4f8b', weight: 3, opacity: .75, dashArray: '8 6' }));
     const mid = [(a.lat + b.lat) / 2, (a.lng + b.lng) / 2];
     const ang = Math.atan2(b.lat - a.lat, b.lng - a.lng) * 180 / Math.PI;
     layer.addLayer(L.marker(mid, { interactive: false, icon: L.divIcon({ className: '', html: `<div class="arrow" style="transform:rotate(${-ang}deg)">➤</div>`, iconSize: [18, 18], iconAnchor: [9, 9] }) }));
   }
-  stops.forEach(s => { const i = stopsSorted().findIndex(x => x.id === s.id); pin(s.lat, s.lng, `<div style="width:26px;height:26px;border-radius:50%;background:${CCOL[i % CCOL.length]};color:#fff;display:grid;place-items:center;font:700 13px sans-serif;box-shadow:0 0 0 3px #fff,0 2px 6px rgba(0,0,0,.35)">${i + 1}</div>`,
+  stops.forEach((s, idx) => { pin(s.lat, s.lng, `<div style="width:26px;height:26px;border-radius:50%;background:${CCOL[idx % CCOL.length]};color:#fff;display:grid;place-items:center;font:700 13px sans-serif;box-shadow:0 0 0 3px #fff,0 2px 6px rgba(0,0,0,.35)">${idx + 1}</div>`,
     `<b>${esc(s.city)}</b><br>${fmtD(s.from)} — ${fmtD(s.to)}<br><a href="#" data-city="${s.id}">Подробнее</a>`); });
   list('stays').filter(s => s.lat != null && visible(s)).forEach(s => pin(s.lat, s.lng, '<div class="pin">🏨</div>', `<b>${esc(s.name)}</b><br><a class="ext" href="${mapsUrl(s)}" target="_blank">Google Maps</a> · <a href="#" data-edit="stays:${s.id}">Изменить</a>`));
-  list('places').filter(p => p.lat != null).forEach(p => pin(p.lat, p.lng, `<div class="pin">${p.done ? '✅' : (CATS[p.cat] || CATS.other)[0]}</div>`, `<b>${esc(p.name)}</b><br><a class="ext" href="${mapsUrl(p)}" target="_blank">Google Maps</a> · <a href="#" data-edit="places:${p.id}">Изменить</a>`));
+  list('places').filter(p => p.lat != null && (!mineM || myCities.has(normCity(p.city)))).forEach(p => pin(p.lat, p.lng, `<div class="pin">${p.done ? '✅' : (CATS[p.cat] || CATS.other)[0]}</div>`, `<b>${esc(p.name)}</b><br><a class="ext" href="${mapsUrl(p)}" target="_blank">Google Maps</a> · <a href="#" data-edit="places:${p.id}">Изменить</a>`));
   if (pts.length) map.fitBounds(pts, { padding: [30, 30], maxZoom: 12 }); else map.setView([13.75, 100.5], 4);
 }
 
