@@ -299,7 +299,8 @@ function hookGroup(m) {
     st.nx = 0;
     subsSave(trip, st);
     props().setProperty('g:' + chat, trip);
-    pushGroupMsg(chat, trip, '✅ Чат подключён к поездке «' + (d.meta.title || 'Поездка') + '»!\n\nТеперь сюда будут приходить общие напоминания, а в чате работают команды:\n• /next — ближайшие переезды и заселения\n• /today — что запланировано сегодня\n• /debts — кто кому сколько должен\n• /trip — открыть поездку\n\nНастроить уведомления чата можно в мини-приложении → 🔔 Напоминания.');
+    const pj = pushGroupMsg(chat, trip, '✅ Чат подключён к поездке «' + (d.meta.title || 'Поездка') + '»!\n\nТеперь сюда будут приходить общие напоминания, а в чате работают команды:\n• /next — ближайшие переезды и заселения\n• /today — что запланировано сегодня\n• /debts — кто кому сколько должен\n• /trip — открыть поездку\n\nНастроить уведомления чата можно в мини-приложении → 🔔 Напоминания.');
+    if (pj && pj.ok && pj.result && pj.result.message_id) tg('pinChatMessage', { chat_id: chat, message_id: pj.result.message_id, disable_notification: 'true' });
     return;
   }
   const trip = props().getProperty('g:' + chat);
@@ -314,9 +315,10 @@ function hookGroup(m) {
     }
     return;
   }
-  if (/^\/trip(?:@\w+)?$/i.test(txt)) {
+  if (/^\/(?:trip|pin)(?:@\w+)?$/i.test(txt)) {
     const d = tripData(trip);
-    pushGroupMsg(chat, trip, '🧭 Поездка «' + ((d.meta && d.meta.title) || 'Путеводитель') + '»');
+    const pj = pushGroupMsg(chat, trip, '🧭 Поездка «' + ((d.meta && d.meta.title) || 'Путеводитель') + '»');
+    if (/^\/pin/i.test(txt) && pj && pj.ok && pj.result && pj.result.message_id) tg('pinChatMessage', { chat_id: chat, message_id: pj.result.message_id, disable_notification: 'true' });
     return;
   }
   if (/^\/debts(?:@\w+)?$/i.test(txt)) { pushGroupMsg(chat, trip, groupDebtsText(trip)); return; }
