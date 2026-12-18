@@ -3298,7 +3298,7 @@ function fieldHtml(f, it) {
   }
   else if (type === 'file') {
     const fl = Object.entries(it.files || {});
-    input = `${fl.length ? `<div class="flist">${fl.map(([fid, m]) => `<label><span>📎</span><span class="grow">${esc(m.type?.includes('pdf') ? 'PDF' : 'Скрин')}${m.by ? ' · ' + esc(m.by) : ''}</span><input type="checkbox" name="rmfile" value="${fid}" title="удалить"> удалить</label>`).join('')}</div>` : ''}
+    input = `${fl.length ? `<div class="flist">${fl.map(([fid, m]) => `<div style="display:flex;align-items:center;gap:8px;background:var(--bg2);border-radius:12px;padding:7px 12px"><button type="button" class="grow" data-file="${fid}" style="display:flex;align-items:center;gap:8px;background:none;border:0;color:var(--link);font:inherit;font-size:14px;font-weight:600;text-align:left;padding:2px 0;cursor:pointer;min-width:0"><span>📎</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.name || (m.type?.includes('pdf') ? 'PDF' : 'Скрин'))}${m.by ? ' · ' + esc(m.by) : ''}</span><span style="font-size:12px;flex:none;opacity:.85">Открыть ›</span></button><label style="display:inline-flex;align-items:center;gap:5px;color:var(--hint);font-size:13px;cursor:pointer;flex:none;margin:0"><input type="checkbox" name="rmfile" value="${fid}" title="удалить" style="width:16px;height:16px;min-height:0!important"> удалить</label></div>`).join('')}</div>` : ''}
       <label class="drop">📎 Прикрепить скрин или PDF<small>можно несколько; билет сразу засчитается</small><input type="file" name="${name}" accept="image/*,application/pdf" multiple hidden></label><div class="hint-s" data-fpick></div>`;
   }
   else if (type === 'people') {
