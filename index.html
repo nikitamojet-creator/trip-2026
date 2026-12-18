@@ -516,6 +516,8 @@ details.adv>summary::-webkit-details-marker{display:none}
 .step span{font-size:12px;font-weight:600;padding:0 5px;color:var(--text);font-variant-numeric:tabular-nums}
 .sxw{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:color-mix(in srgb,var(--warn) 14%,var(--card));color:var(--text);border-radius:10px;padding:7px 9px;margin:4px 0 6px;font-size:12.5px}
 .sxw .chip{margin-left:auto;padding:4px 9px;font-size:12px}
+.sxinfo{background:color-mix(in srgb,#13a89e 13%,var(--card));border:1px solid color-mix(in srgb,#13a89e 32%,transparent);color:var(--text);border-radius:10px;padding:8px 10px;margin:4px 0 6px;font-size:12.5px;line-height:1.35}
+.ebdg{display:inline-flex;align-items:center;gap:3px;font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:999px;background:color-mix(in srgb,#13a89e 16%,var(--card));color:#13a89e;white-space:nowrap}
 .sxf{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px}
 .sx .ln{display:flex;align-items:center;gap:8px;padding:6px 0;flex-wrap:wrap}
 .sx .ln+.ln{border-top:1px solid var(--line)}
@@ -815,6 +817,7 @@ const SCHEMA = {
     [['checkin','Заезд','date'],['checkout','Выезд','date']],
     ['link','Ссылка (Booking, Airbnb…)','url'],
     ['files','Скрин или PDF брони','file'],
+    ['early','Раннее заселение','chips',{options:[['','Обычно (с 14:00)'],['yes','🌅 Ранний заезд'],['no','Нет, подождём']],adv:1}],
     ['address','Адрес','text',{adv:1}], ['coords','Координаты или ссылка на карту','coords',{adv:1}],
     ['confirmation','Номер брони / PIN','text',{adv:1}],
     [['price','Цена','text',{ph:'12 000 ₽',adv:1}],['paid','Оплата','select',{options:opts(PAID),adv:1}]],
@@ -1593,6 +1596,10 @@ function rowDetail(r, i) {
   if (r.kind !== 'home' && r.kind !== 'ret') {
     const canStep = r.kind === 'move' && r.stop && !r.zero && r.stop.from && r.stop.to && r.stop.to > r.stop.from;
     const stopN = r.stop?.from && r.stop?.to ? daysBetween(r.stop.from, r.stop.to) : 0;
+    const legIn = relevant(r.own || r.legs)[0] || (r.own || r.legs)[0];
+    const depD = (legIn?.depart || '').slice(0, 10), arrD = (legIn?.arrive || '').slice(0, 10), arrT = fmtT(legIn?.arrive);
+    const overnight = !!(depD && arrD && arrD > depD);
+    const effFrom = overnight && r.stop?.from && arrD > r.stop.from ? arrD : r.stop?.from;
     h += `<div class="sxb"><div class="sxb-h"><span class="sxb-t">Жильё</span>${canStep ? `<span class="step" title="Ночей в городе"><button type="button" data-stopn="${r.stop.id}|-1" aria-label="Минус ночь">−</button><span>${stopN}н</span><button type="button" data-stopn="${r.stop.id}|1" aria-label="Плюс ночь">＋</button></span>` : ''}</div>`;
     if (r.ns) h += `<div class="ln"><span class="muted">${r.cont ? `🛏 Живём там же: <b>${esc(r.cont.name)}</b>, ${fmtD(r.cont.checkin)} – ${fmtD(r.cont.checkout)}` : '☀ Поездка на один день, без ночёвки'}</span></div>`;
     else {
@@ -1600,9 +1607,13 @@ function rowDetail(r, i) {
       if (st) {
         const todo = st.status === 'todo';
         const outOfBounds = r.stop?.from && r.stop?.to && st.checkin && st.checkout && (st.checkin < r.stop.from || st.checkout > r.stop.to);
-        const stMis = !todo && r.stop?.from && r.stop?.to && st.checkin && st.checkout && (outOfBounds || (!r.multiStay && (st.checkin !== r.stop.from || st.checkout !== r.stop.to)));
+        const stMis = !todo && r.stop?.from && r.stop?.to && st.checkin && st.checkout && (outOfBounds || (!r.multiStay && (st.checkin !== effFrom || st.checkout !== r.stop.to)));
         if (stMis) h += `<div class="sxw"><span>⚠️ Бронь ${fmtD(st.checkin)}–${fmtD(st.checkout)}, а в городе ${fmtD(r.stop.from)}–${fmtD(r.stop.to)}</span><button class="chip link" data-edit="stays:${st.id}">Поправить</button></div>`;
-        h += `<div class="ln"><span data-edit="stays:${st.id}" style="cursor:pointer">🛏 <b>${esc(st.name)}</b> <span class="muted">${fmtD(st.checkin)} – ${fmtD(st.checkout)}</span> ✎</span>${extA(st.link, todo ? '🔗 Ссылка' : '🔗 Бронь')}${filesChips(st)}</div>`;
+        if (!st.early && arrT && arrT < '10:00' && (!st.checkin || !arrD || st.checkin === arrD)) {
+          const [ah, am] = arrT.split(':').map(Number), hrs = Math.max(4, Math.round((14 * 60 - (ah * 60 + am)) / 60));
+          h += `<div class="sxinfo"><div>🌅 Прилёт в <b>${arrT}</b> — до обычного заселения (14:00) ещё ~${hrs} ч. Взяли раннее заселение?</div><div class="sxf" style="margin-top:6px"><button type="button" class="chip link" data-stearly="${st.id}|yes">✓ Да, ранний заезд</button><button type="button" class="chip" data-stearly="${st.id}|no">Нет, подождём</button></div></div>`;
+        }
+        h += `<div class="ln"><span data-edit="stays:${st.id}" style="cursor:pointer">🛏 <b>${esc(st.name)}</b> <span class="muted">${fmtD(st.checkin)} – ${fmtD(st.checkout)}</span> ✎</span>${st.early === 'yes' ? '<span class="ebdg">🌅 ранний заезд</span>' : ''}${extA(st.link, todo ? '🔗 Ссылка' : '🔗 Бронь')}${filesChips(st)}</div>`;
         if (!todo) h += `<div class="ln">${coverHtml('s', r, i)}</div>`;
         if (todo) h += rowOptions(st.id) + `<form data-stayopt="${st.id}"><input name="url" inputmode="url" placeholder="Ссылка на вариант жилья" autocomplete="off"><button class="btn pri">＋ Вариант</button></form>`;
         else if (!st.link) h += `<form data-staylink="${st.id}"><input name="url" inputmode="url" placeholder="Ссылка на бронь" autocomplete="off"><button class="btn pri">OK</button></form>`;
@@ -2548,7 +2559,7 @@ function evRow(e) {
   } else if (e.sec === 'stays') {
     ic = e.kind === 'in' ? '🏨' : '🧳';
     title = (e.kind === 'in' ? 'Заселение: ' : 'Выезд: ') + esc(it.name);
-    if (e.kind === 'in' && it.checkout) sub = nights(daysBetween(it.checkin, it.checkout));
+    if (e.kind === 'in') sub = [it.checkout ? nights(daysBetween(it.checkin, it.checkout)) : '', it.early === 'yes' ? '🌅 ранний заезд' : ''].filter(Boolean).join(' · ');
   } else { ic = (CATS[it.cat] || CATS.other)[0]; title = esc(it.name); sub = esc(it.notes || ''); }
   return `<div class="ev" data-edit="${e.sec}:${it.id}"><div class="t">${esc(e.time || '')}</div><div class="ic">${ic}</div>
     <div class="grow"><div>${title}</div>${sub ? `<div class="muted">${sub}</div>` : ''}</div>${e.sec === 'transport' ? avs(it.who, 4) : ''}</div>`;
@@ -2581,7 +2592,7 @@ function stayCard(s) {
   const badge = s.status === 'todo' ? '<span class="badge warn">🔎 Ищем</span>' : `<span class="badge ok">✓ ${s.paid ? PAID[s.paid] : 'Забронировано'}</span>`;
   return `<div class="card stay tap" data-edit="stays:${s.id}" style="--c:${cityColor(s.city)}">
     <div class="row" style="align-items:flex-start"><div class="grow"><h3>${esc(s.name)}</h3>
-      <div class="muted">${esc(s.city || '')}${s.checkin ? ` · ${fmtD(s.checkin)} → ${fmtD(s.checkout)}` : ''}${n ? ` · ${nights(n)}` : ''}</div></div>${badge}</div>
+      <div class="muted">${esc(s.city || '')}${s.checkin ? ` · ${fmtD(s.checkin)} → ${fmtD(s.checkout)}` : ''}${n ? ` · ${nights(n)}` : ''}${s.early === 'yes' ? ' · <span style="color:#13a89e;font-weight:600">🌅 ранний заезд</span>' : ''}</div></div>${badge}</div>
     ${s.address ? `<div class="muted" style="margin-top:6px">📍 ${esc(s.address)}</div>` : ''}
     ${s.price ? `<div class="muted">💰 ${esc(s.price)}</div>` : ''}
     ${s.notes ? `<div class="pre muted" style="margin-top:4px">${linkify(s.notes)}</div>` : ''}
@@ -3947,6 +3958,8 @@ document.addEventListener('click', e => {
   const trs = T.closest('[data-trstat]'); if (trs) { e.stopPropagation(); const [idx, st] = trs.dataset.trstat.split('|'); trQuickStat(+idx, st); return; }
   const alr = T.closest('[data-alignrow]'); if (alr) { e.stopPropagation(); const idx = +alr.dataset.alignrow, r = sumRows[idx], leg0 = r && (relevant(r.own || r.legs)[0] || (r.own || r.legs)[0]); if (leg0?.depart) shiftRowDate(idx, leg0.depart.slice(0, 10), true); return; }
   const stn = T.closest('[data-stopn]'); if (stn) { e.stopPropagation(); const [sid, dl] = stn.dataset.stopn.split('|'); stepStopNights(sid, +dl); return; }
+  const ste = T.closest('[data-stearly]'); if (ste) { e.stopPropagation(); const [id, v] = ste.dataset.stearly.split('|'), st = data.stays?.[id]; if (!st) return;
+    put('stays', id, { ...st, early: v }); haptic('light'); toast(v === 'yes' ? '🌅 Отмечено: ранний заезд' : 'Ок, учёл'); return; }
   const dst = T.closest('[data-delstop]'); if (dst) { e.stopPropagation(); const sid = dst.dataset.delstop, s = data.stops?.[sid]; if (!s) return;
     const rng = s.from === s.to ? fmtD(s.from) : `${fmtD(s.from)} – ${fmtD(s.to)}`;
     confirmBox(`Убрать «${s.city}» (${rng}) из маршрута?`, ok => { if (!ok) return; openRow = null; withLog('route', () => del('stops', sid)); haptic('medium'); toast(`«${s.city}» убран из маршрута`); }); return; }
