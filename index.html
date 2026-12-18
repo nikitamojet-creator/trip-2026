@@ -1580,7 +1580,7 @@ function rowDetail(r, i) {
       h += legs.map(t => `<div class="ln lg" data-edit="transport:${t.id}"><span class="li">${(TYPES[t.type] || TYPES.other)[0]}</span>
         <div class="grow"><div class="l1">${t.number ? `<b>${esc(t.number)}</b> ` : ''}${esc(cityOfPt(t.from))} → ${esc(cityOfPt(t.to))}</div>
         <div class="muted">${fmtDW(t.depart)}${fmtT(t.depart) ? ' · ' + fmtT(t.depart) : ''}${t.status === 'todo' ? ' · <span style="color:var(--warn)">не куплен</span>' : ''}${t.who?.length ? ' · ' + esc(t.who.join(', ')) : ''}</div></div>
-        <div class="lr">${copyChip(myPnr(t), '')}${filesChips(t)}<span class="muted" style="font-size:13px">✎</span></div></div>`).join('');
+        <div class="lr">${copyChip(myPnr(t), '')}${filesChips(t)}${multi ? '<span class="muted" style="font-size:13px">✎</span>' : ''}</div></div>`).join('');
     }
     if (!multi) {
       const curType = leg0?.type || '';
@@ -1694,10 +1694,10 @@ function shiftRowDate(i, newDate, alignOnly) {
   const L = stopsSorted(), idx = L.findIndex(x => x.id === r.stop.id), ppl = stopPpl(s);
   const prev = L.slice(0, idx).filter(o => stopPpl(o).some(p => ppl.includes(p)) && o.to === oldFrom).pop();
   const next = L.slice(idx + 1).find(o => stopPpl(o).some(p => ppl.includes(p)) && o.from === oldTo);
-  if (prev && prev.from && newDate < prev.from) { toast(`Раньше приезда в «${prev.city}». Поменяй в «✎ Редактор маршрута»`); return render(); }
+  if (prev && prev.from && newDate < prev.from) { toast(`Раньше приезда в «${prev.city}». Поменяй в «✎ Маршрут»`); return render(); }
   let nFrom = newDate, nTo = isDay ? newDate : oldTo;
   if (!isDay && oldTo && newDate >= oldTo) { const dur = Math.max(1, daysBetween(oldFrom || newDate, oldTo)); nTo = addDays(newDate, dur); }
-  if (next && nTo !== oldTo && next.to && next.from !== next.to && nTo >= next.to) { toast(`Не помещается «${next.city}». Поменяй в «✎ Редактор маршрута»`); return render(); }
+  if (next && nTo !== oldTo && next.to && next.from !== next.to && nTo >= next.to) { toast(`Не помещается «${next.city}». Поменяй в «✎ Маршрут»`); return render(); }
   const lines = [];
   if (prev && prev.from !== prev.to) lines.push(`${prev.city}: до ${fmtD(nFrom)} (${nights(daysBetween(prev.from, nFrom))})`);
   lines.push(`${s.city}: ${nFrom === nTo ? fmtD(nFrom) + ', на один день' : fmtD(nFrom) + ' – ' + fmtD(nTo) + ' (' + nights(daysBetween(nFrom, nTo)) + ')'}`);
@@ -1717,11 +1717,11 @@ function shiftRowDate(i, newDate, alignOnly) {
 function stepStopNights(stopId, delta) {
   const s = data.stops[stopId]; if (!s || !s.from || !s.to || s.from === s.to) return;
   const newTo = addDays(s.to, delta);
-  if (newTo <= s.from) return toast('Меньше 1 ночи нельзя — открой «✎ Редактор маршрута»');
+  if (newTo <= s.from) return toast('Меньше 1 ночи нельзя — открой «✎ Маршрут»');
   const L = stopsSorted(), idx = L.findIndex(x => x.id === stopId), ppl = stopPpl(s);
   const next = L.slice(idx + 1).find(o => stopPpl(o).some(p => ppl.includes(p)) && o.from === s.to);
-  if (next && next.from === next.to) return toast(`Рядом однодневная «${next.city}» — сдвинь в «✎ Редактор маршрута»`);
-  if (next && next.to && newTo >= next.to) return toast(`У «${next.city}» не остаётся ночей — открой «✎ Редактор маршрута»`);
+  if (next && next.from === next.to) return toast(`Рядом однодневная «${next.city}» — сдвинь в «✎ Маршрут»`);
+  if (next && next.to && newTo >= next.to) return toast(`У «${next.city}» не остаётся ночей — открой «✎ Маршрут»`);
   const oldTo = s.to;
   withLog('route', () => {
     put('stops', stopId, { ...s, to: newTo }); syncPlainStays(s.city, s.from, oldTo, s.from, newTo);
