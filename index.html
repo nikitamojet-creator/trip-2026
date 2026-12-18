@@ -1604,10 +1604,12 @@ function rowDetail(r, i) {
     const depD = (legIn?.depart || '').slice(0, 10), arrD = (legIn?.arrive || '').slice(0, 10), arrT = fmtT(legIn?.arrive);
     const overnight = !!(depD && arrD && arrD > depD);
     const effFrom = overnight && r.stop?.from && arrD > r.stop.from ? arrD : r.stop?.from;
-    h += `<div class="sxb"><div class="sxb-h"><span class="sxb-t">Жильё</span>${canStep ? `<span class="step" title="Ночей в городе"><button type="button" data-stopn="${r.stop.id}|-1" aria-label="Минус ночь">−</button><span>${stopN}н</span><button type="button" data-stopn="${r.stop.id}|1" aria-label="Плюс ночь">＋</button></span>` : ''}</div>`;
+    const st = !r.ns ? r.stay : null;
+    const stAct = r.ns ? '' : st ? `<button class="chip link" style="padding:3px 9px;font-size:12px" data-edit="stays:${st.id}">Подробнее ✎</button>` : `<button class="chip link" style="padding:3px 9px;font-size:12px" data-addstay="${esc(r.to)}|${esc(r.stop?.from || '')}|${esc(r.stop?.to || '')}">＋ Жильё</button>`;
+    const stStep = canStep ? `<span class="step" title="Ночей в городе"><button type="button" data-stopn="${r.stop.id}|-1" aria-label="Минус ночь">−</button><span>${stopN}н</span><button type="button" data-stopn="${r.stop.id}|1" aria-label="Плюс ночь">＋</button></span>` : '';
+    h += `<div class="sxb"><div class="sxb-h"><span class="sxb-t">Жильё</span><div style="display:flex;align-items:center;gap:6px">${stStep}${stAct}</div></div>`;
     if (r.ns) h += `<div class="ln"><span class="muted">${r.cont ? `🛏 Живём там же: <b>${esc(r.cont.name)}</b>, ${fmtD(r.cont.checkin)} – ${fmtD(r.cont.checkout)}` : '☀ Поездка на один день, без ночёвки'}</span></div>`;
     else {
-      const st = r.stay;
       if (st) {
         const todo = st.status === 'todo';
         const outOfBounds = r.stop?.from && r.stop?.to && st.checkin && st.checkout && (st.checkin < r.stop.from || st.checkout > r.stop.to);
@@ -1617,13 +1619,13 @@ function rowDetail(r, i) {
           const [ah, am] = arrT.split(':').map(Number), hrs = Math.max(4, Math.round((14 * 60 - (ah * 60 + am)) / 60));
           h += `<div class="sxinfo"><div>🌅 Прилёт в <b>${arrT}</b> — до обычного заселения (14:00) ещё ~${hrs} ч. Взяли раннее заселение?</div><div class="sxf" style="margin-top:6px"><button type="button" class="chip link" data-stearly="${st.id}|yes">✓ Да, ранний заезд</button><button type="button" class="chip" data-stearly="${st.id}|no">Нет, подождём</button></div></div>`;
         }
-        h += `<div class="ln"><span data-edit="stays:${st.id}" style="cursor:pointer">🛏 <b>${esc(st.name)}</b> <span class="muted">${fmtD(st.checkin)} – ${fmtD(st.checkout)}</span> ✎</span>${st.early === 'yes' ? '<span class="ebdg">🌅 ранний заезд</span>' : ''}${extA(st.link, todo ? '🔗 Ссылка' : '🔗 Бронь')}${filesChips(st)}</div>`;
+        h += `<div class="ln"><span data-edit="stays:${st.id}" style="cursor:pointer">🛏 <b>${esc(st.name)}</b> <span class="muted">${fmtD(st.checkin)} – ${fmtD(st.checkout)}</span></span>${st.early === 'yes' ? '<span class="ebdg">🌅 ранний заезд</span>' : ''}${extA(st.link, todo ? '🔗 Ссылка' : '🔗 Бронь')}${filesChips(st)}</div>`;
         if (!todo) h += `<div class="ln">${coverHtml('s', r, i)}</div>`;
         if (todo) h += rowOptions(st.id) + `<form data-stayopt="${st.id}"><input name="url" inputmode="url" placeholder="Ссылка на вариант жилья" autocomplete="off"><button class="btn pri">＋ Вариант</button></form>`;
         else if (!st.link) h += `<form data-staylink="${st.id}"><input name="url" inputmode="url" placeholder="Ссылка на бронь" autocomplete="off"><button class="btn pri">OK</button></form>`;
         if (st.checkin && st.checkout && daysBetween(st.checkin, st.checkout) > 1) h += `<div class="ln"><button class="chip" data-split="${st.id}">✂️ Разделить на 2 жилья</button></div>`;
       } else {
-        h += `<div class="ln"><span class="muted">Жильё не указано</span><button class="chip link" data-addstay="${esc(r.to)}|${esc(r.stop?.from || '')}|${esc(r.stop?.to || '')}">＋ Добавить</button></div>
+        h += `<div class="ln"><span class="muted">Жильё не указано</span></div>
           <form data-stayopt="" data-ri="${i}"><input name="url" inputmode="url" placeholder="Ссылка на вариант жилья" autocomplete="off"><button class="btn pri">＋ Вариант</button></form>`;
       }
     }
