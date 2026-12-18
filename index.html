@@ -827,11 +827,12 @@ const SCHEMA = {
     ['type','','chips',{options:opts(TYPES)}],
     [['from','Откуда','text',{req:1, ph:'Москва'}],['to','Куда','text',{req:1, ph:'Бангкок'}]],
     ['depart','Отправление','datetime'],
-    ['who','Чей билет','people'],
+    ['arrive','Прибытие','datetime'],
+    ['who','Кто едет / летит','people'],
+    ['pnrs','Коды броней (PNR)','pnrs'],
     ['files','Скрин или PDF билета','file'],
-    ['arrive','Прибытие','datetime',{adv:1}],
     [['number','Рейс / номер','text',{ph:'SU 270',adv:1}],['carrier','Перевозчик','text',{adv:1}]],
-    ['confirmation','Код брони / PNR','text',{adv:1}], ['link','Ссылка на билет','url',{adv:1}],
+    ['link','Ссылка на билет','url',{adv:1}],
     [['price','Цена','text',{adv:1}],['seats','Места / багаж','text',{adv:1}]],
     ['notes','Заметки','textarea',{adv:1}] ]},
   places: { title: 'Место', fields: [
@@ -1267,18 +1268,21 @@ function tripRange() {
   // когда маршрут есть, даты поездки считаются по нему, чтобы шапка не расходилась со сводкой
   return list('stops').length && x.length ? { start: x[0], end: x[x.length - 1] } : { start: m.start || x[0], end: m.end || x[x.length - 1] };
 }
+const legKey = t => t && t.number ? t.number.replace(/[\s-]/g, '').toUpperCase() + '|' + (t.depart || '').slice(0, 16) : '';
 function mergeLegs(legs) {
   const m = new Map();
   for (const t of legs) {
-    const k = t.number ? t.number.replace(/[\s-]/g, '').toUpperCase() + '|' + (t.depart || '').slice(0, 16) : t.id;
+    const k = legKey(t) || t.id;
     const ex = m.get(k);
-    if (!ex) { m.set(k, { ...t, recs: [t] }); continue; }
+    if (!ex) { m.set(k, { ...t, recs: [t], pnrs: { ...(t.pnrs || {}) } }); continue; }
     ex.recs.push(t);
     ex.who = (!ex.who?.length || !t.who?.length) ? [] : [...new Set([...ex.who, ...t.who])];
     if (ex.status === 'todo' && t.status !== 'todo') ex.status = t.status;
     ex.files = { ...(ex.files || {}), ...(t.files || {}) };
+    if (t.pnrs) Object.assign(ex.pnrs, t.pnrs);
+    if (t.confirmation && t.who?.length) t.who.forEach(p => { if (!ex.pnrs[p]) ex.pnrs[p] = t.confirmation; });
   }
-  return [...m.values()].map(x => { const mine = me && x.recs.find(r => r.who?.includes(me)); if (mine) { x.id = mine.id; x.confirmation = mine.confirmation || x.confirmation; x.pnrs = mine.pnrs; } return x; });
+  return [...m.values()].map(x => { const mine = me && x.recs.find(r => r.who?.includes(me)); if (mine) { x.id = mine.id; x.confirmation = mine.confirmation || x.confirmation; } return x; });
 }
 function legsByStop(trs) {
   const stops = stopsSorted(), by = {}, before = [], after = [], home = [];
@@ -3312,6 +3316,16 @@ function fieldHtml(f, it) {
     input = `${fl.length ? `<div class="flist">${fl.map(([fid, m]) => `<div style="display:flex;align-items:center;gap:8px;background:var(--bg2);border-radius:12px;padding:7px 12px"><button type="button" class="grow" data-file="${fid}" style="display:flex;align-items:center;gap:8px;background:none;border:0;color:var(--link);font:inherit;font-size:14px;font-weight:600;text-align:left;padding:2px 0;cursor:pointer;min-width:0"><span>📎</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.name || (m.type?.includes('pdf') ? 'PDF' : 'Скрин'))}${m.by ? ' · ' + esc(m.by) : ''}</span><span style="font-size:12px;flex:none;opacity:.85">Открыть ›</span></button><label style="display:inline-flex;align-items:center;gap:5px;color:var(--hint);font-size:13px;cursor:pointer;flex:none;margin:0"><input type="checkbox" name="rmfile" value="${fid}" title="удалить" style="width:16px;height:16px;min-height:0!important"> удалить</label></div>`).join('')}</div>` : ''}
       <label class="drop">📎 Прикрепить скрин или PDF<small>можно несколько; билет сразу засчитается</small><input type="file" name="${name}" accept="image/*,application/pdf" multiple hidden></label><div class="hint-s" data-fpick></div>`;
   }
+  else if (type === 'pnrs') {
+    const ppl = [...new Set([...people(), ...(it.who || []), ...Object.keys(it.pnrs || {})])];
+    const pmap = it.pnrs || {};
+    const hasPersonal = Object.values(pmap).some(Boolean);
+    const conf = it.confirmation || '';
+    return `<div class="f" style="margin-bottom:11px"><span style="display:block;margin-bottom:4px;font-size:13px;font-weight:500;color:var(--hint)">${esc(label)}</span>
+      <div style="display:flex;gap:6px;align-items:center"><input name="confirmation" value="${esc(conf)}" placeholder="Общий код (если одна бронь на всех)" autocomplete="off" style="text-transform:uppercase">${conf ? copyChip(conf, '') : ''}</div>
+      ${ppl.length ? `<details class="adv" style="margin:4px 0 0" ${hasPersonal ? 'open' : ''}><summary style="padding:6px 0;font-size:13px">Личные коды по участникам${hasPersonal ? ` (${Object.values(pmap).filter(Boolean).length})` : ''} ▾</summary>
+        <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px">${ppl.map(p => { const pv = pmap[p] || ''; return `<div style="display:flex;align-items:center;gap:8px">${av(p)}<span style="min-width:68px;font-size:13.5px">${esc(p)}</span><input name="pnr__${esc(p)}" value="${esc(pv)}" placeholder="PNR" autocomplete="off" style="height:36px!important;font-size:14px;text-transform:uppercase">${pv ? copyChip(pv, '') : ''}</div>`; }).join('')}</div></details>` : ''}</div>`;
+  }
   else if (type === 'people') {
     const ppl = [...new Set([...people(), ...(it.who || [])])];
     const sel = it.who?.length ? it.who : (o.allDefault ? ppl : []);
@@ -3326,7 +3340,32 @@ function fieldHtml(f, it) {
 function openForm(sec, id, preset = {}) {
   if (sec === 'stops' && !id) return openRouteEd({ add: 1 });   // новые города добавляются в редакторе маршрута
   const sc = SCHEMA[sec];
-  const it = id ? { ...(data[sec]?.[id] || {}) } : { ...preset };
+  let it = id ? { ...(data[sec]?.[id] || {}) } : { ...preset };
+  let sibIds = [];
+  if (sec === 'transport' && id && data.transport?.[id]) {
+    const k = legKey(it);
+    const sibs = k ? list('transport').filter(x => legKey(x) === k) : [];
+    if (sibs.length > 1) {
+      sibIds = sibs.filter(x => x.id !== id).map(x => x.id);
+      const pnrs = {}, files = {}, notes = [];
+      let who = [], allFlag = false, status = 'todo';
+      sibs.forEach(r => {
+        if (!r.who?.length) allFlag = true; else who.push(...r.who);
+        if (r.status !== 'todo') status = 'booked';
+        Object.assign(files, r.files || {});
+        if (r.pnrs) Object.assign(pnrs, r.pnrs);
+        if (r.confirmation) {
+          if (r.who?.length) r.who.forEach(p => { if (!pnrs[p]) pnrs[p] = r.confirmation; });
+          else if (!it.confirmation) it.confirmation = r.confirmation;
+        }
+        if (r.notes && !notes.includes(r.notes)) notes.push(r.notes);
+        ['arrive', 'carrier', 'link', 'price', 'seats'].forEach(f => { if (!it[f] && r[f]) it[f] = r[f]; });
+      });
+      const vals = [...new Set(Object.values(pnrs).filter(Boolean))];
+      if (vals.length === 1 && !it.confirmation) it.confirmation = vals[0];
+      it = { ...it, status, who: allFlag ? [] : [...new Set(who)], files: Object.keys(files).length ? files : undefined, pnrs: Object.keys(pnrs).length ? pnrs : undefined, notes: notes.join('\n') || it.notes };
+    }
+  }
   if (sec === 'transport') { it.type ||= 'plane'; it.status ||= 'booked'; }
   if (sec === 'stays') it.status ||= 'booked';
 
@@ -3342,6 +3381,7 @@ function openForm(sec, id, preset = {}) {
   const form = $('#itemForm');
   $('#cancelBtn').onclick = closeSheet;
   if (sec === 'stops') form.querySelector('h2').insertAdjacentHTML('afterend', `<div class="muted" style="margin:-6px 0 12px">${it.from === it.to ? fmtD(it.from) + ', на один день' : fmtD(it.from) + ' – ' + fmtD(it.to)} · <a href="#" data-reded="${id}">изменить даты и порядок</a></div>`);
+  if (sibIds.length) form.querySelector('h2').insertAdjacentHTML('afterend', `<div class="sxinfo" style="margin:-4px 0 12px">🔗 Собраны все брони на этот рейс (${sibIds.length + 1} шт.). После «Сохранить» они объединятся в одну общую карточку.</div>`);
   form.addEventListener('change', e => { if (e.target.type === 'file') { const n = e.target.files.length; form.querySelector('[data-fpick]').textContent = n ? `Выбрано файлов: ${n}. Нажмите «Сохранить»` : ''; const st = form.querySelector('input[name=status][value=booked]'); if (n && st) st.checked = true; } });
   if ($('#delBtn')) $('#delBtn').onclick = () => confirmBox('Удалить запись?', ok => { if (ok) { del(sec, id); closeSheet(); toast('Удалено. Вернуть можно в «🕘 Истории»'); } });
   form.onsubmit = async e => {
@@ -3350,6 +3390,12 @@ function openForm(sec, id, preset = {}) {
     for (const f of sc.fields.flatMap(f => Array.isArray(f[0]) ? f : [f])) {
       const [name, , type] = f;
       if (type === 'people') out.who = [...form.querySelectorAll('input[name=who]:checked')].map(x => x.value);
+      else if (type === 'pnrs') {
+        out.confirmation = (form.elements.confirmation?.value || '').trim().toUpperCase() || undefined;
+        const pmap = {};
+        form.querySelectorAll('input[name^="pnr__"]').forEach(el => { const p = el.name.slice(5), val = el.value.trim().toUpperCase(); if (val) pmap[p] = val; });
+        out.pnrs = Object.keys(pmap).length ? pmap : undefined;
+      }
       else if (type === 'chips') out[name] = form.querySelector(`input[name=${name}]:checked`)?.value || '';
       else if (type === 'datetime') { const d = form.elements[name + '__d'].value, t = form.elements[name + '__t'].value; out[name] = d ? (t ? d + 'T' + t : d) : ''; }
       else if (type === 'file') {
@@ -3374,7 +3420,9 @@ function openForm(sec, id, preset = {}) {
 
     if (!id) { out.createdAt = Date.now(); if (sec === 'notes') out.author = author(); if (sec === 'options') out.by = author(); }
     const oldDep = sec === 'transport' ? (it.depart || '').slice(0, 10) : '', newDep = sec === 'transport' ? (out.depart || '').slice(0, 10) : '';
-    put(sec, id || uid(), out); haptic('medium'); closeSheet(); toast('Сохранено');
+    put(sec, id || uid(), out);
+    if (sibIds.length) sibIds.forEach(sid => del('transport', sid));
+    haptic('medium'); closeSheet(); toast(sibIds.length ? 'Брони объединены и сохранены' : 'Сохранено');
     if (sec === 'transport' && newDep && newDep !== oldDep && out.to) {
       const targetStop = stopsSorted().find(s => normCity(s.city) === normCity(out.to) && (!oldDep || s.from === oldDep) && s.from !== newDep);
       if (targetStop) {
