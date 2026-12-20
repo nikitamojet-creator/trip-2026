@@ -31,7 +31,7 @@ function doPost(e) {
 // Проверка, что всё настроено: открыть адрес веб-приложения в браузере.
 function doGet() {
   const token = getToken();
-  const res = { ok: true, token: !!token, selftest: selfTest(), bot: null };
+  const res = { ok: true, token: !!token, airlabs: !!getAirlabsKey(), selftest: selfTest(), bot: null };
   const last = Number(PropertiesService.getScriptProperties().getProperty('tick')) || 0;
   res.tickMinAgo = last ? Math.round((Date.now() - last) / 60000) : null; // сколько минут назад сработала проверка напоминаний
   if (token) {
@@ -45,6 +45,7 @@ function doGet() {
 
 function out(obj) { return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON); }
 function getToken() { return (PropertiesService.getScriptProperties().getProperty('BOT_TOKEN') || '').trim(); }
+function getAirlabsKey() { return (PropertiesService.getScriptProperties().getProperty('AIRLABS_KEY') || '').trim(); }
 
 function send(req) {
   const token = getToken();
@@ -221,7 +222,7 @@ function hookReply(e) {
     const start = /^\/start(?:@\w+)?(?:\s+(\S+))?/.exec(txt);
     const trip = start && start[1] && TRIP_RE.test(start[1]) ? start[1] : '';
     const chat = String(m.chat.id);
-    const cmdM = /^\/(route|next|today|notify|debts|offline|trip)(?:@\w+)?(?:\s+(\S+))?$/i.exec(txt);
+    const cmdM = /^\/(route|next|today|notify|debts|flights|offline|trip)(?:@\w+)?(?:\s+(\S+))?$/i.exec(txt);
     if (cmdM) { hookPrivateCmd(cmdM[1].toLowerCase(), chat, (cmdM[2] || '').toLowerCase()); return done; }
     if (start && !trip) { sendHello(chat); return done; }
     const text = trip ? HELLO_TRIP : HELLO_ANY;
@@ -256,24 +257,38 @@ function groupDebtsText(trip) {
   const exps = rs[1].getResponseCode() === 200 ? (JSON.parse(rs[1].getContentText()) || {}) : {};
   if (!meta) return 'Поездка не найдена.';
   const base = (meta.money && meta.money.base) || 'RUB';
+  const fams = ((meta.money && meta.money.families) || []).filter(function (f) { return f && f.id && f.members && f.members.length >= 2; });
+  const walletOf = function (p) {
+    for (let i = 0; i < fams.length; i++) if (fams[i].members.indexOf(p) >= 0) return String(fams[i].name || fams[i].members.join(' + ')).trim();
+    return p;
+  };
   const bal = {}; let total = 0;
   const add = function (k, v) { bal[k] = (bal[k] || 0) + v; };
   Object.keys(exps).forEach(function (id) {
     const e = exps[id]; if (!e || !e.payer) return;
-    const amt = Number(e.amount) || 0, rate = Number(e.rate) || 1, A = amt * rate;
+    const amt = Number(e.amount) || 0, rate = (!e.cur || e.cur === base) ? 1 : (Number(e.rate) || 0), A = amt * rate;
     if (!(A > 0)) return;
-    if (e.kind === 'tr') { if (e.recv) { add(e.payer, A); add(e.recv, -A); } return; }
+    const wp = walletOf(e.payer);
+    if (e.kind === 'tr') {
+      if (e.recv) { const wr = walletOf(e.recv); if (wp !== wr) { add(wp, A); add(wr, -A); } }
+      return;
+    }
     const ppl = (e.ppl && e.ppl.length) ? e.ppl : (meta.people || []);
     if (!ppl.length) return;
     const sg = e.kind === 'inc' ? -1 : 1;
-    add(e.payer, sg * A); total += sg * A;
-    if (e.split === 'exact' && e.parts) {
-      ppl.forEach(function (p) { add(p, -sg * (Number(e.parts[p]) || 0) * rate); });
-    } else if (e.split === 'shares' && e.parts) {
-      const sumW = ppl.reduce(function (a, p) { return a + (Number(e.parts[p]) || 0); }, 0) || 1;
-      ppl.forEach(function (p) { add(p, -sg * A * ((Number(e.parts[p]) || 0) / sumW)); });
+    add(wp, sg * A); total += sg * A;
+    if (e.split && e.split !== 'eq' && e.parts) {
+      const weights = ppl.map(function (p, i) {
+        const v = Array.isArray(e.parts) ? e.parts[i] : e.parts[p];
+        return Math.max(0, v == null ? (e.split === 'sh' ? 1 : 0) : (Number(v) || 0));
+      });
+      const sumW = weights.reduce(function (a, b) { return a + b; }, 0);
+      ppl.forEach(function (p, i) {
+        const share = sumW ? A * (weights[i] / sumW) : (A / ppl.length);
+        add(walletOf(p), -sg * share);
+      });
     } else {
-      ppl.forEach(function (p) { add(p, -sg * (A / ppl.length)); });
+      ppl.forEach(function (p) { add(walletOf(p), -sg * (A / ppl.length)); });
     }
   });
   const deb = [], cre = [];
@@ -304,7 +319,8 @@ function upcomingEvents(d, name, z, onlyToday, limit) {
     if (seen[k]) return; seen[k] = 1;
     const g = GO[t.type] || GO.other;
     const isTodo = t.status === 'todo';
-    const label = (isTodo ? '⏳ ' : g[0] + ' ') + '<b>' + escH(cityOf(t.from)) + ' → ' + escH(cityOf(t.to)) + '</b>' + (t.number ? ' <i>(' + escH(t.number) + ')</i>' : '') + (isTodo ? ' <i>(не куплен)</i>' : '');
+    const live = liveShortTxt(t.live);
+    const label = (isTodo ? '⏳ ' : g[0] + ' ') + '<b>' + escH(cityOf(t.from)) + ' → ' + escH(cityOf(t.to)) + '</b>' + (t.number ? ' <i>(' + escH(t.number) + ')</i>' : '') + (isTodo ? ' <i>(не куплен)</i>' : '') + (live ? ' · ' + escH(live) : '');
     evs.push({ day: date, time: time, at: at, rank: 1, text: '• <code>' + dayTxt(date) + (time ? ' ' + time : '') + '</code> · ' + label });
   });
   Object.keys(d.stays || {}).forEach(function (id) {
@@ -452,6 +468,10 @@ function handleCmd(cmd, chat, trip, sub, isGroup, arg) {
   }
   if (cmd === 'route') { reply(routeText(d, isGroup ? '' : (sub && sub.n) || '', arg === 'all' || arg === 'весь'), '', true); return; }
   const z = zones(d);
+  if (cmd === 'flights') {
+    const txt = flightsStatusText(trip, d, z); z.flush();
+    reply(txt, '', true); return;
+  }
   if (cmd === 'notify') {
     const effSub = isGroup ? { n: '', k: (sub && sub.k) || ['go', 'stay', 'todo'], l: (sub && sub.l) || ['eve', 'morn', 'h3'] } : sub;
     const txt = notifyPreviewText(d, effSub, z); z.flush();
@@ -490,7 +510,7 @@ function hookGroup(m) {
     tg('sendMessage', { chat_id: chat, text: 'Чат отключён от поездки.' });
     return;
   }
-  const cmdM = /^\/(route|next|today|notify|debts|offline|trip|pin)(?:@\w+)?(?:\s+(\S+))?$/i.exec(txt);
+  const cmdM = /^\/(route|next|today|notify|debts|flights|offline|trip|pin)(?:@\w+)?(?:\s+(\S+))?$/i.exec(txt);
   if (!cmdM) {
     if (/^\/connect(?:@\w+)?$/i.test(txt)) tg('sendMessage', { chat_id: chat, text: 'Открой поездку в мини-приложении → 🔔 Напоминания → «📋 /connect» и отправь полученную команду сюда.' });
     return;
@@ -536,6 +556,7 @@ function setupHook() {
   show('команды', tg('setMyCommands', { commands: JSON.stringify([
     { command: 'route', description: 'Ближайшие города маршрута (/route all — весь)' },
     { command: 'next', description: 'Ближайшие перелёты и заселения' },
+    { command: 'flights', description: 'Статус и задержки ближайших рейсов' },
     { command: 'today', description: 'Что запланировано сегодня' },
     { command: 'notify', description: 'Какие уведомления придут следующими' },
     { command: 'debts', description: 'Кто кому сколько должен' },
@@ -862,6 +883,8 @@ function tickTrip(trip, st, now) {
       if (!gj.ok && (gj.error_code === 403 || gj.error_code === 400)) st.g.b = 1;
     }
   }
+  const fNext = checkFlights(trip, d, st, z, now, false);
+  if (fNext && fNext < nextDue) nextDue = fNext;
   z.flush();
   if (wantEdits) {
     if (st.lg == null) st.lg = now;
@@ -904,6 +927,168 @@ function tickTrip(trip, st, now) {
   const busy = wantEdits || (now > start - 30 * 86400000 && now < end + 2 * 86400000);
   st.nx = Math.min(nextDue, now + (busy ? 30 * 60000 : 6 * 3600000));
   subsSave(trip, st);
+}
+
+/* --- отслеживание статусов и задержек рейсов (AirLabs v9) ---
+ * Включается автоматически, когда в Свойствах скрипта задан AIRLABS_KEY.
+ * Проверяет только купленные авиарейсы с IATA-номером (например DV-833, FD 3445) в окне от -3ч до +18ч от вылета.
+ */
+function normFlightIata(s) {
+  const c = String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return /^[A-Z0-9]{2}\d{1,4}$/.test(c) ? c : '';
+}
+function fmtAlTime(s) {
+  const m = /^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d)/.exec(String(s || ''));
+  return m ? m[1] + 'T' + m[2] : '';
+}
+function liveShortTxt(lv) {
+  if (!lv || !lv.at) return '';
+  const st = lv.status || '', dl = Number(lv.delay) || 0;
+  const depT = lv.depEst ? String(lv.depEst).slice(11, 16) : '';
+  const arrT = lv.arrEst ? String(lv.arrEst).slice(11, 16) : '';
+  const gate = [lv.depTerm ? 'Т' + lv.depTerm : '', lv.depGate ? 'гейт ' + lv.depGate : ''].filter(Boolean).join(', ');
+  let t = '';
+  if (st === 'cancelled') t = '❌ отменён';
+  else if (st === 'diverted') t = '⚠️ перенаправлен';
+  else if (st === 'landed') t = '🛬 приземлился' + (arrT ? ' ' + arrT : '');
+  else if (st === 'en-route') t = '🛫 в полёте' + (dl >= 15 ? ' (+' + dl + ' мин)' : '');
+  else if (dl >= 10) t = '⚠️ задержка +' + dl + ' мин' + (depT ? ' (вылет ' + depT + ')' : '');
+  else if (gate) t = '✅ по расписанию';
+  if (gate && st !== 'landed' && st !== 'cancelled') t += (t ? ' · ' : '') + gate;
+  return t;
+}
+function fetchAirlabsFlight(iata, key) {
+  try {
+    const r = UrlFetchApp.fetch('https://airlabs.co/api/v9/flight?flight_iata=' + encodeURIComponent(iata) + '&api_key=' + encodeURIComponent(key), { muteHttpExceptions: true });
+    if (r.getResponseCode() !== 200) return null;
+    const j = JSON.parse(r.getContentText());
+    return j && j.response && j.response.flight_iata ? j.response : null;
+  } catch (err) { return null; }
+}
+function checkFlights(trip, d, st, z, now, forceCmd) {
+  const key = getAirlabsKey();
+  if (!key) return null;
+  const winAfter = (forceCmd ? 36 : 18) * 3600000, winBefore = 3 * 3600000;
+  const fetched = {}, alerted = {};
+  let nextCheck = null;
+  const trKeys = Object.keys(d.transport || {});
+  for (let i = 0; i < trKeys.length; i++) {
+    const id = trKeys[i], t = d.transport[id];
+    if (!t || t.type !== 'plane' || t.status === 'todo' || !t.depart) continue;
+    const iata = normFlightIata(t.number); if (!iata) continue;
+    const date = String(t.depart).slice(0, 10), time = String(t.depart).length > 10 ? String(t.depart).slice(11, 16) : '';
+    if (!/^\d{4}-\d\d-\d\d$/.test(date)) continue;
+    const tz = z.of(t.from, date);
+    const depMs = localToUtc(date + 'T' + (time || '12:00'), tz);
+    if (isNaN(depMs)) continue;
+    const diff = depMs - now;
+    if (diff < -winBefore || diff > winAfter) continue;
+    const prev = t.live || {};
+    if ((prev.status === 'landed' || prev.status === 'cancelled') && prev.at && now - prev.at > 2 * 3600000) continue;
+    const minInt = forceCmd ? 5 * 60000 : (diff <= 6 * 3600000 ? 15 * 60000 : 60 * 60000);
+    if (prev.at && now - prev.at < minInt) {
+      const due = prev.at + minInt;
+      if (!nextCheck || due < nextCheck) nextCheck = due;
+      continue;
+    }
+    if (!Object.prototype.hasOwnProperty.call(fetched, iata)) fetched[iata] = fetchAirlabsFlight(iata, key);
+    const res = fetched[iata];
+    if (!res) continue;
+    const resDay = String(res.dep_time || res.dep_estimated || '').slice(0, 10);
+    if (resDay && resDay !== date && resDay !== dayAdd(date, 1) && resDay !== dayAdd(date, -1)) continue;
+    const nextLive = {
+      status: String(res.status || 'scheduled'),
+      delay: Math.max(0, Number(res.dep_delayed != null ? res.dep_delayed : res.delayed) || 0),
+      depEst: fmtAlTime(res.dep_estimated || res.dep_actual || res.dep_time),
+      arrEst: fmtAlTime(res.arr_estimated || res.arr_actual || res.arr_time),
+      depTerm: res.dep_terminal ? String(res.dep_terminal) : '',
+      depGate: res.dep_gate ? String(res.dep_gate) : '',
+      arrTerm: res.arr_terminal ? String(res.arr_terminal) : '',
+      arrGate: res.arr_gate ? String(res.arr_gate) : '',
+      at: now
+    };
+    try {
+      UrlFetchApp.fetch(DB + '/trips/' + trip + '/transport/' + id + '/live.json', {
+        method: 'put', contentType: 'application/json', payload: JSON.stringify(nextLive), muteHttpExceptions: true
+      });
+    } catch (err) {}
+    t.live = nextLive;
+    const due = now + (diff <= 6 * 3600000 ? 15 * 60000 : 60 * 60000);
+    if (!nextCheck || due < nextCheck) nextCheck = due;
+
+    if (!st || forceCmd) continue;
+    const aKey = iata + '|' + date;
+    if (alerted[aKey]) continue;
+    const msgs = [];
+    const route = cityOf(t.from) + ' → ' + cityOf(t.to);
+    const oldDelay = Number(prev.delay) || 0, newDelay = nextLive.delay;
+    const newDepT = nextLive.depEst ? nextLive.depEst.slice(11, 16) : '';
+    if (nextLive.status === 'cancelled' && prev.status !== 'cancelled') {
+      msgs.push('❌ <b>Рейс ' + escH(t.number) + ' отменён!</b>\n' + escH(route) + ' (' + dayTxt(date) + (time ? ', ' + time : '') + ')');
+    } else if (nextLive.status === 'diverted' && prev.status !== 'diverted') {
+      msgs.push('⚠️ <b>Рейс ' + escH(t.number) + ' перенаправлен</b>\n' + escH(route));
+    } else if (newDelay >= 10 && (oldDelay < 10 || Math.abs(newDelay - oldDelay) >= 15)) {
+      msgs.push('⚠️ <b>Задержка рейса ' + escH(t.number) + ' (+' + newDelay + ' мин)</b>\n' + escH(route) + (newDepT ? '\nНовое время вылета: <b>' + newDepT + '</b>' + (time ? ' (вместо ' + time + ')' : '') : ''));
+    } else if (prev.at && oldDelay >= 15 && newDelay < 10 && nextLive.status === 'scheduled') {
+      msgs.push('✅ <b>Рейс ' + escH(t.number) + ' снова по расписанию</b>\n' + escH(route) + (time ? ' · вылет в ' + time : ''));
+    }
+    const prevGate = (prev.depTerm || '') + '|' + (prev.depGate || ''), curGate = (nextLive.depTerm || '') + '|' + (nextLive.depGate || '');
+    if (nextLive.depGate && curGate !== prevGate && nextLive.status !== 'cancelled' && nextLive.status !== 'landed') {
+      const gParts = [nextLive.depTerm ? 'Терминал <b>' + escH(nextLive.depTerm) + '</b>' : '', 'выход (гейт) <b>' + escH(nextLive.depGate) + '</b>'].filter(Boolean).join(', ');
+      msgs.push('🚪 <b>Рейс ' + escH(t.number) + '</b> (' + escH(route) + ')\n' + gParts);
+    }
+    if (!msgs.length) continue;
+    alerted[aKey] = 1;
+    const text = msgs.join('\n\n');
+    const who = t.who && t.who.length ? t.who : null;
+    Object.keys(st.u || {}).forEach(function (uid) {
+      const sub = st.u[uid];
+      if (!sub || sub.b || (sub.k || []).indexOf('go') < 0) return;
+      if (who && sub.n && who.indexOf(sub.n) < 0) return;
+      const j = pushMsg(uid, trip, text, date, true);
+      if (!j.ok && j.error_code === 403) sub.b = 1;
+    });
+    if (st.g && st.g.id && !st.g.b && (st.g.k || []).indexOf('go') >= 0) {
+      const gj = pushGroupMsg(st.g.id, trip, text, true);
+      if (!gj.ok && (gj.error_code === 403 || gj.error_code === 400)) st.g.b = 1;
+    }
+  }
+  return nextCheck;
+}
+function flightsStatusText(trip, d, z) {
+  const title = escH((d.meta && d.meta.title) || 'Поездка');
+  const hasKey = !!getAirlabsKey();
+  if (hasKey) checkFlights(trip, d, null, z, Date.now(), true);
+  const now = Date.now(), todayIso = Utilities.formatDate(new Date(now), z.of('', '') || 'Europe/Moscow', 'yyyy-MM-dd');
+  const seen = {}, items = [];
+  Object.keys(d.transport || {}).forEach(function (id) {
+    const t = d.transport[id]; if (!t || t.type !== 'plane' || !t.depart) return;
+    const date = String(t.depart).slice(0, 10), time = String(t.depart).length > 10 ? String(t.depart).slice(11, 16) : '';
+    if (!/^\d{4}-\d\d-\d\d$/.test(date) || date < dayAdd(todayIso, -1)) return;
+    const k = date + '|' + time + '|' + norm(t.from) + '|' + norm(t.to);
+    if (seen[k]) return; seen[k] = 1;
+    items.push({ date: date, time: time, t: t });
+  });
+  items.sort(function (a, b) { return a.date.localeCompare(b.date) || (a.time || '99:99').localeCompare(b.time || '99:99'); });
+  if (!items.length) return '✈️ <b>Рейсы: ' + title + '</b>\n\nБлижайших авиарейсов в маршруте нет.';
+  const lines = ['✈️ <b>Статус рейсов: ' + title + '</b>'];
+  items.slice(0, 5).forEach(function (x) {
+    const t = x.t, lv = t.live, iata = normFlightIata(t.number);
+    lines.push('');
+    lines.push('• <code>' + dayTxt(x.date) + (x.time ? ' ' + x.time : '') + '</code> <b>' + escH(cityOf(t.from)) + ' → ' + escH(cityOf(t.to)) + '</b>' + (t.number ? ' <i>(' + escH(t.number) + ')</i>' : ''));
+    if (t.status === 'todo') lines.push('   ⏳ Билет ещё не куплен');
+    else if (lv && lv.at) {
+      const stTxt = liveShortTxt(lv) || '✅ по расписанию';
+      lines.push('   ' + escH(stTxt));
+    } else if (!hasKey) {
+      lines.push('   <i>Автопроверка задержек не подключена (нет AIRLABS_KEY)</i>');
+    } else if (!iata) {
+      lines.push('   <i>Укажи номер рейса (например DV-833), чтобы отслеживать задержки</i>');
+    } else {
+      lines.push('   🕒 Обновится автоматически за 18 ч до вылета');
+    }
+  });
+  return lines.join('\n');
 }
 
 // Сколько поездок и участников подписано и когда была последняя проверка. Запускается вручную в редакторе.

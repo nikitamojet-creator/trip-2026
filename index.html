@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Поездка</title>
 <link rel="manifest" href="manifest.webmanifest">
+<script>try{var _t=new URLSearchParams(location.search).get('t');if(_t&&/^[A-Za-z0-9_-]{16,64}$/.test(_t)){document.querySelector('link[rel=manifest]').href='manifest.webmanifest?t='+encodeURIComponent(_t);}}catch(e){}</script>
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Поездка">
@@ -624,9 +625,27 @@ select.msel{width:112px;flex:none;height:34px!important;padding:0 28px 0 12px;fo
 .mln{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-top:1px solid var(--line);font-size:14.5px}.mln:first-child{border-top:0}
 .mln b{white-space:nowrap;font-variant-numeric:tabular-nums}
 .mln.tot{font-weight:700;font-size:16px}
-.mrate{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--line);font-size:14.5px;color:var(--text)}.mrate:first-child{border-top:0}
-.mrate input{flex:1;height:38px!important;background:var(--card);text-align:right;font-weight:600}
-.mrate>span.ru{min-width:86px;white-space:nowrap}
+.mrate{display:flex;align-items:center;gap:6px;padding:6px 0;border-top:1px solid var(--line);font-size:14.5px;color:var(--text)}.mrate:first-child{border-top:0}
+.mrate input{flex:1;height:38px!important;background:var(--card);text-align:right;font-weight:600;min-width:68px}
+.mrate>span.ru{min-width:82px;white-space:nowrap}
+.mrate-btn{flex:none;border:0;background:var(--soft);color:var(--text);border-radius:10px;height:34px;min-width:34px;padding:0 8px;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.mrate-btn.fix{background:color-mix(in srgb,var(--link) 14%,transparent);color:var(--link);font-weight:600}
+.mrate-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:-2px 2px 6px}
+.mrate-row .hint-s{margin:0}
+.mrate-inline{display:flex;align-items:center;gap:6px;background:var(--soft);border-radius:12px;padding:6px 10px;margin:2px 0 8px;font-size:14px}
+.mrate-inline input{width:96px;height:34px!important;background:var(--card);text-align:right;font-weight:700;font-size:14.5px}
+.avgrp{display:inline-flex;align-items:center;flex:none}
+.avgrp .av{box-shadow:0 0 0 2px var(--card)}.avgrp .av+.av{margin-left:-8px}
+.faminv{padding:12px 14px;margin-bottom:10px;border-left:4px solid var(--link);background:color-mix(in srgb,var(--link) 9%,var(--card))}
+.faminv-t{font-size:14px;line-height:1.35;margin-bottom:8px}
+.faminv-b{display:flex;gap:8px;flex-wrap:wrap}
+.fambox{display:flex;flex-direction:column;gap:8px}
+.famrow{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--line)}.famrow:first-child{border-top:0}
+.live-b,.ev .grow>div.live-b{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:12px;font-weight:600;padding:3px 9px;border-radius:10px;margin-top:4px;line-height:1.3;white-space:normal;max-width:100%;overflow:visible}
+.live-ok{background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok)}
+.live-warn{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
+.live-bad{background:color-mix(in srgb,var(--red) 16%,transparent);color:var(--red)}
+.live-info{background:color-mix(in srgb,var(--link) 14%,transparent);color:var(--link)}
 .mchk{display:flex;gap:8px;align-items:center;font-size:13.5px;margin:4px 2px 0}.mchk input{width:auto;flex:none}
 nav.six button{font-size:10px}nav.six button b{font-size:19px}
 </style>
@@ -729,14 +748,21 @@ const TRIP_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const BOT = CFG.bot || '';
 const qs = new URLSearchParams(location.search);
 const cloud = inTG && tg.isVersionAtLeast?.('6.9') ? tg.CloudStorage : null;
+const getCookie = n => { try { const m = document.cookie.match(new RegExp('(?:^|;\\s*)' + n + '=([^;]+)')); return m ? decodeURIComponent(m[1]) : ''; } catch { return ''; } };
+const setCookie = (n, v) => { try { document.cookie = `${n}=${encodeURIComponent(v || '')}; max-age=${v ? 31536000 : 0}; path=/; SameSite=Lax`; } catch {} };
 function pickTrip() {
   if (qs.has('home') || qs.has('new')) return '';   // ?new — кнопка бота «Создать поездку»
   const c = [qs.get('t'), tg?.initDataUnsafe?.start_param].find(x => x && TRIP_RE.test(x));
   if (c) return c;
   if (!CFG.firebase && CFG.tripId) return CFG.tripId; // локальный режим без базы
-  const last = ls.get('trip-last'); return last && TRIP_RE.test(last) ? last : '';
+  const last = [ls.get('trip-last'), getCookie('trip_last')].find(x => x && TRIP_RE.test(x));
+  return last || '';
 }
 const TRIP = pickTrip();
+const META_CACHE = 'trip-meta';
+async function metaCachePut(k, v) { try { const c = await caches.open(META_CACHE); await c.put('__m/' + k, new Response(JSON.stringify(v), { headers: { 'content-type': 'application/json' } })); } catch {} }
+async function metaCacheGet(k) { try { const m = await (await caches.open(META_CACHE)).match('__m/' + k); return m ? await m.json() : null; } catch { return null; } }
+if (TRIP) { ls.set('trip-last', TRIP); setCookie('trip_last', TRIP); metaCachePut('last', TRIP); }
 const FILE_Q = /^[a-z0-9]{6,24}$/i.test(qs.get('f') || '') ? qs.get('f') : ''; // ссылка сразу на файл
 const DAY_Q = /^\d{4}-\d\d-\d\d$/.test(qs.get('d') || '') ? qs.get('d') : ''; // ссылка сразу на день в «По дням»
 const tripUrl = id => location.origin + location.pathname + '?t=' + id;
@@ -746,9 +772,9 @@ function saveKnown(l) { const s = JSON.stringify(l.slice(0, 30)); ls.set('trips-
 function rememberTrip(id, title, dates) {
   if (!TRIP_RE.test(id)) return;
   const l = knownTrips().filter(x => x.id !== id); l.unshift({ id, title: title || 'Поездка', dates: dates || '', at: Date.now() });
-  saveKnown(l); ls.set('trip-last', id);
+  saveKnown(l); ls.set('trip-last', id); setCookie('trip_last', id); metaCachePut('last', id);
 }
-function forgetTrip(id) { saveKnown(knownTrips().filter(x => x.id !== id)); if (ls.get('trip-last') === id) ls.set('trip-last', ''); }
+function forgetTrip(id) { saveKnown(knownTrips().filter(x => x.id !== id)); if (ls.get('trip-last') === id) { ls.set('trip-last', ''); setCookie('trip_last', ''); metaCachePut('last', ''); } }
 function syncCloudTrips() {
   return new Promise(ok => { if (!cloud) return ok();
     setTimeout(ok, 2000);   // Telegram не ответил: показываем то, что есть на устройстве
@@ -857,7 +883,7 @@ setTimeout(() => { fbStarted = true; if (TRIP && !document.body.classList.contai
 const SEED_V = 2;
 function seedData() { return { meta: { title:'Поездка', start:'', end:'', people: CFG.people || [], seed: SEED_V } }; }
 function clean(o) { const r = {}; for (const [k, v] of Object.entries(o)) if (v !== undefined && v !== '' && v !== null && k !== 'id') r[k] = v; return r; }
-function saveCache() { ls.set(CACHE, JSON.stringify(data)); }
+function saveCache() { const s = JSON.stringify(data); ls.set(CACHE, s); if (TRIP) metaCachePut('data-' + TRIP, data); }
 function loadCache() { try { return JSON.parse(ls.get(CACHE)); } catch { return null; } }
 
 /* Правки без сети: Firebase держит их в памяти, пока приложение открыто. Чтобы они не пропали,
@@ -978,20 +1004,69 @@ async function saveFile(f) {
   else (data.files ||= {})[id] = { data: dataUrl, ...meta };
   return [id, clean(meta)];
 }
-/* скрины и PDF билетов храним на устройстве (Cache API): файлы не меняются, id уникальные */
+/* скрины и PDF всех разделов тихо храним на устройстве (Cache API): файлы не меняются, id уникальные */
 const FCACHE = 'files-' + (TRIP || 'none');
+const FILE_SECS = ['transport', 'stays', 'expenses', 'notes', 'places'];
+function allFileEntries() {
+  const m = new Map();
+  for (const sec of FILE_SECS) for (const x of list(sec)) for (const [id, meta] of Object.entries(x.files || {})) if (id && !m.has(id)) m.set(id, meta || {});
+  return [...m.entries()];
+}
+async function fileCacheKeys() {
+  try {
+    const ks = await (await caches.open(FCACHE)).keys();
+    return new Set(ks.map(r => { const m = /__f\/([^/?#]+)$/.exec(r.url); return m ? m[1] : ''; }).filter(Boolean));
+  } catch { return new Set(); }
+}
 async function fileCacheGet(id) { try { const m = await (await caches.open(FCACHE)).match('__f/' + id); return m ? await m.json() : null; } catch { return null; } }
 async function fileCachePut(id, f) { try { await (await caches.open(FCACHE)).put('__f/' + id, new Response(JSON.stringify(f), { headers: { 'content-type': 'application/json' } })); } catch {} }
-async function prefetchFiles() {
-  if (mode !== 'fb' || !online || prefetchFiles._busy) return; prefetchFiles._busy = 1;
+async function prefetchPdfLib() {
+  if (!('caches' in window)) return;
   try {
-    const ids = [...list('transport'), ...list('stays'), ...list('expenses')].flatMap(x => Object.keys(x.files || {}));
-    for (const id of ids) { if (!online) break; if (await fileCacheGet(id)) continue;
-      const f = (await fb.get(fb.ref(fb.db, `${fb.root}/files/${id}`)).catch(() => null))?.val(); if (f) await fileCachePut(id, f); }
-    const hasPdf = [...list('transport'), ...list('stays'), ...list('expenses')].some(x => Object.values(x.files || {}).some(m => m.type?.includes('pdf')));
-    // библиотеку для PDF запрашиваем тем же способом (no-cors), каким её потом грузит страница
-    if (hasPdf && online && ls.get('trip-pdfjs') !== PDFJS) { const r = await Promise.all(PDFJS_FILES.map(u => fetch(u, { mode: 'no-cors' }).then(() => true, () => false))); if (r.every(Boolean)) ls.set('trip-pdfjs', PDFJS); }
-  } finally { prefetchFiles._busy = 0; }
+    const libC = await caches.open('lib');
+    for (const u of PDFJS_FILES) {
+      if (await libC.match(u, { ignoreVary: true })) continue;
+      let res = await fetch(u, { mode: 'cors' }).catch(() => null);
+      if (!res || !res.ok) res = await fetch(u, { mode: 'no-cors' }).catch(() => null);
+      if (res && (res.ok || res.type === 'opaque')) await libC.put(u, res.clone());
+    }
+    ls.set('trip-pdfjs', PDFJS);
+  } catch {}
+}
+function schedulePrefetch(ms = 1200) {
+  clearTimeout(schedulePrefetch._t);
+  schedulePrefetch._t = setTimeout(() => prefetchFiles(), ms);
+}
+async function prefetchFiles() {
+  if (mode !== 'fb' || !online) return;
+  if (prefetchFiles._busy) { prefetchFiles._again = 1; return; }
+  prefetchFiles._busy = 1; prefetchFiles._again = 0;
+  try {
+    const entries = allFileEntries();
+    const have = await fileCacheKeys();
+    const want = new Set(entries.map(([id]) => id));
+    // тихо докачиваем недостающие файлы (по одному, с микропаузой чтобы не тормозить UI)
+    for (const [id] of entries) {
+      if (!online) break;
+      if (have.has(id)) continue;
+      let f = (await fb.get(fb.ref(fb.db, `${fb.root}/files/${id}`)).catch(() => null))?.val();
+      if (!f && navigator.onLine !== false) f = await fetch(`${CFG.firebase.databaseURL}/trips/${TRIP}/files/${id}.json`).then(r => r.ok ? r.json() : null).catch(() => null);
+      if (f) { await fileCachePut(id, f); have.add(id); }
+      await new Promise(ok => setTimeout(ok, 80));
+    }
+    // подчищаем удалённые из поездки файлы, когда все разделы загружены
+    if (prefetchFiles._full) {
+      try {
+        const c = await caches.open(FCACHE);
+        for (const id of have) if (!want.has(id)) await c.delete('__f/' + id);
+      } catch {}
+    }
+    const hasPdf = entries.some(([, m]) => m?.type?.includes('pdf'));
+    if (hasPdf && online) await prefetchPdfLib();
+  } finally {
+    prefetchFiles._busy = 0;
+    if (prefetchFiles._again) { prefetchFiles._again = 0; schedulePrefetch(600); }
+  }
 }
 async function getFile(id) {
   if (CFG.firebase && TRIP) { const c = await fileCacheGet(id); if (c) return c;
@@ -1012,10 +1087,17 @@ async function loadFb() {
   return { db: dbm.getDatabase(initializeApp(CFG.firebase)), dbm };
 }
 async function initStore() {
-  if (!TRIP) { document.body.classList.add('homing'); await syncCloudTrips(); renderHome();   // пока ждём список, не показываем пустую поездку
+  if (!TRIP) {
+    // Если иконка открылась без ?t= (не ?home и не ?new), пробуем восстановить последнюю поездку из Cache API
+    if (!qs.has('home') && !qs.has('new')) {
+      const last = await metaCacheGet('last');
+      if (last && TRIP_RE.test(last)) { location.replace(location.pathname + '?t=' + encodeURIComponent(last)); return; }
+    }
+    document.body.classList.add('homing'); await syncCloudTrips(); renderHome();   // пока ждём список, не показываем пустую поездку
     if (qs.has('new')) { history.replaceState(null, '', location.pathname + '?home'); openNewTrip(); }
     return; }
-  const cached = loadCache();
+  let cached = loadCache();
+  if (!cached) { cached = await metaCacheGet('data-' + TRIP); if (cached) ls.set(CACHE, JSON.stringify(cached)); }
   if (cached) data = cached;
   // ссылка сразу на файл: показываем его, не дожидаясь подключения базы
   if (FILE_Q) { history.replaceState(null, '', location.pathname + '?t=' + TRIP); openFile(FILE_Q, { auto: qs.has('dl') }); }
@@ -1025,7 +1107,7 @@ async function initStore() {
       const { db, dbm } = await loadFb();
       fb = { db, ref: dbm.ref, set: dbm.set, get: dbm.get, remove: dbm.remove, query: dbm.query, orderByKey: dbm.orderByKey, limitToLast: dbm.limitToLast, root: `trips/${TRIP}` };
       mode = 'fb'; delete data.files;
-      dbm.onValue(dbm.ref(db, '.info/connected'), s => { const was = online; online = !!s.val(); render(); if (online && !was) setTimeout(prefetchFiles, 1500); });
+      dbm.onValue(dbm.ref(db, '.info/connected'), s => { const was = online; online = !!s.val(); render(); if (online && !was) schedulePrefetch(1000); });
       if (replayPending()) toast('Отправляю правки, сделанные без сети');
       let raf = 0; const loaded = new Set();
       for (const sec of SECS) dbm.onValue(dbm.ref(db, `${fb.root}/${sec}`), snap => {
@@ -1033,7 +1115,8 @@ async function initStore() {
         if (sec === 'meta' && !data.meta) { forgetTrip(TRIP); ls.set(CACHE, ''); syncCloudTrips().then(() => renderHome('Поездка по этой ссылке не найдена. Может, ссылка обрезалась? Попроси прислать её ещё раз.')); return; }
         if (sec === 'meta') rememberTrip(TRIP, data.meta.title, data.meta.start ? `${fmtD(data.meta.start)} — ${fmtD(data.meta.end)}` : '');
         loaded.add(sec);
-        clearTimeout(raf); raf = setTimeout(() => { saveCache(); render(); if (loaded.size === SECS.length) { askMeOnce(); if (!prefetchFiles._t) { prefetchFiles._t = setTimeout(prefetchFiles, 1500); setTimeout(checkNewLog, 2500); }; } }, 10);
+        if (FILE_SECS.includes(sec)) schedulePrefetch(1400);
+        clearTimeout(raf); raf = setTimeout(() => { saveCache(); render(); if (loaded.size === SECS.length) { prefetchFiles._full = 1; askMeOnce(); schedulePrefetch(900); if (!initStore._logDone) { initStore._logDone = 1; setTimeout(checkNewLog, 2500); } } }, 10);
       }, err => toast('Нет доступа к базе: ' + err.code));
     } catch (e) { console.error(e); toast('Нет связи, показываю сохранённое'); }
   } else if (!cached) { data = seedData(); saveCache(); }
@@ -1133,15 +1216,12 @@ function openInvite() {
 }
 // Имя вкладки и иконки на экране «Домой» = название поездки; иконка открывает именно эту поездку
 let identFor = null;
-function setAppIdentity(title) {
-  if (!TRIP || identFor === title) return; identFor = title;
+function setAppIdentity(title, force) {
+  if (!TRIP || (!force && identFor === title)) return; identFor = title;
   document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute('content', title);
   try {
-    const abs = x => new URL(x, location.href).href, link = document.querySelector('link[rel=manifest]');
-    const man = { name: title, short_name: title.slice(0, 24), start_url: tripUrl(TRIP), scope: abs('./'), display: 'standalone', background_color: '#121117', theme_color: '#ff7a59',
-      icons: [{ src: abs('icon-192.png'), sizes: '192x192', type: 'image/png' }, { src: abs('icon-512.png'), sizes: '512x512', type: 'image/png', purpose: 'any maskable' }] };
-    if (link.dataset.blob) URL.revokeObjectURL(link.dataset.blob);
-    link.href = link.dataset.blob = URL.createObjectURL(new Blob([JSON.stringify(man)], { type: 'application/manifest+json' }));
+    const link = document.querySelector('link[rel=manifest]');
+    if (link) link.href = `manifest.webmanifest?t=${encodeURIComponent(TRIP)}&n=${encodeURIComponent(title)}`;
   } catch {}
 }
 
@@ -1330,6 +1410,15 @@ function render() {
   renderHeader();
   ({ route: renderRoute, days: renderDays, book: renderBook, money: renderMoney, places: renderPlaces, notes: renderNotes }[tab] || renderRoute)();
   document.querySelectorAll('#nav button').forEach(x => x.classList.toggle('active', x.dataset.tab === tab));
+  const mBtn = document.querySelector('#nav button[data-tab="money"]');
+  if (mBtn) {
+    const invs = myFamInvites();
+    mBtn.style.position = 'relative';
+    let dot = mBtn.querySelector('.fdot');
+    if (invs.length && !dot) { dot = document.createElement('i'); dot.className = 'fdot'; dot.style.cssText = 'position:absolute;top:6px;right:calc(50% - 14px);width:8px;height:8px;border-radius:50%;background:var(--warn)'; mBtn.append(dot); }
+    else if (!invs.length && dot) dot.remove();
+    if (invs.length && !render._famToast) { render._famToast = 1; setTimeout(() => toast(`👨‍👩‍👧 ${invs[0].from} приглашает в общий бюджет — открой «Расходы»`, 3500), 800); }
+  }
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x.id === 'tab-' + tab));
   $('#fab').style.display = (tab === 'places' && placesView === 'map') || tab === 'book' || tab === 'money' || tab === 'notes' || (tab === 'route' && routeView === 'sum' && openRow !== null) || pend.size ? 'none' : '';
   $('#pendBar').style.display = pend.size ? 'flex' : 'none';
@@ -1360,6 +1449,23 @@ function renderHeader() {
   $('#sync').textContent = mode === 'fb' ? (online ? '● онлайн' : '○ офлайн') : '';
   document.querySelectorAll('#viewSeg button').forEach(b => b.classList.toggle('on', b.dataset.view === view));
   $('#viewSeg').style.display = me ? '' : 'none';
+}
+
+/* живой статус рейса (AirLabs / Code.gs) */
+function flightLiveHtml(t) {
+  const lv = t?.live; if (!lv || !lv.at) return '';
+  const st = lv.status || '', dl = +lv.delay || 0;
+  const depT = fmtT(lv.depEst), arrT = fmtT(lv.arrEst);
+  const gate = [lv.depTerm ? `Терминал ${lv.depTerm}` : '', lv.depGate ? `гейт ${lv.depGate}` : ''].filter(Boolean).join(', ');
+  let cls = 'live-ok', txt = '';
+  if (st === 'cancelled') { cls = 'live-bad'; txt = '❌ Рейс отменён'; }
+  else if (st === 'diverted') { cls = 'live-bad'; txt = '⚠️ Рейс перенаправлен'; }
+  else if (st === 'landed') { cls = 'live-info'; txt = '🛬 Приземлился' + (arrT ? ` в ${arrT}` : ''); }
+  else if (st === 'en-route') { cls = dl >= 15 ? 'live-warn' : 'live-info'; txt = '🛫 В полёте' + (dl >= 15 ? ` · задержка +${dl} мин` : '') + (arrT ? ` · прилёт ${arrT}` : ''); }
+  else if (dl >= 10) { cls = 'live-warn'; txt = `⚠️ Задержка +${dl} мин` + (depT ? ` · вылет в ${depT}` : ''); }
+  else { cls = 'live-ok'; txt = '✅ По расписанию'; }
+  if (gate && st !== 'landed' && st !== 'cancelled') txt += ` · ${gate}`;
+  return `<div class="live-b ${cls}">${esc(txt)}</div>`;
 }
 
 /* --- маршрут-схема --- */
@@ -1583,7 +1689,7 @@ function rowDetail(r, i) {
     if (legs.length) {
       h += legs.map(t => `<div class="ln lg" data-edit="transport:${t.id}"><span class="li">${(TYPES[t.type] || TYPES.other)[0]}</span>
         <div class="grow"><div class="l1">${t.number ? `<b>${esc(t.number)}</b> ` : ''}${esc(cityOfPt(t.from))} → ${esc(cityOfPt(t.to))}</div>
-        <div class="muted">${fmtDW(t.depart)}${fmtT(t.depart) ? ' · ' + fmtT(t.depart) : ''}${t.status === 'todo' ? ' · <span style="color:var(--warn)">не куплен</span>' : ''}${t.who?.length ? ' · ' + esc(t.who.join(', ')) : ''}</div></div>
+        <div class="muted">${fmtDW(t.depart)}${fmtT(t.depart) ? ' · ' + fmtT(t.depart) : ''}${t.status === 'todo' ? ' · <span style="color:var(--warn)">не куплен</span>' : ''}${t.who?.length ? ' · ' + esc(t.who.join(', ')) : ''}</div>${flightLiveHtml(t)}</div>
         <div class="lr">${copyChip(myPnr(t), '')}${filesChips(t)}${multi ? '<span class="muted" style="font-size:13px">✎</span>' : ''}</div></div>`).join('');
     }
     if (!multi) {
@@ -2568,7 +2674,7 @@ function evRow(e) {
     if (e.kind === 'in') sub = [it.checkout ? nights(daysBetween(it.checkin, it.checkout)) : '', it.early === 'yes' ? '🌅 ранний заезд' : ''].filter(Boolean).join(' · ');
   } else { ic = (CATS[it.cat] || CATS.other)[0]; title = esc(it.name); sub = esc(it.notes || ''); }
   return `<div class="ev" data-edit="${e.sec}:${it.id}"><div class="t">${esc(e.time || '')}</div><div class="ic">${ic}</div>
-    <div class="grow"><div>${title}</div>${sub ? `<div class="muted">${sub}</div>` : ''}</div>${e.sec === 'transport' ? avs(it.who, 4) : ''}</div>`;
+    <div class="grow"><div>${title}</div>${sub ? `<div class="muted">${sub}</div>` : ''}${e.sec === 'transport' ? flightLiveHtml(it) : ''}</div>${e.sec === 'transport' ? avs(it.who, 4) : ''}</div>`;
 }
 
 /* --- брони --- */
@@ -2586,6 +2692,7 @@ function ticketCard(x) {
         <div class="mid"><i></i>${ic}<i></i></div>
         <div class="pt r"><b>${esc(fmtT(x.arrive) || shortPt(x.to))}${plus ? '<sup>+1</sup>' : ''}</b><span>${esc(x.to)}</span></div>
       </div>
+      ${flightLiveHtml(x)}
       ${x.notes ? `<div class="pre muted" style="margin-top:8px">${linkify(x.notes)}</div>` : ''}
     </div>
     <div class="pass-bot">${avs(x.who)}<span class="meta">${[tn, x.number, x.carrier].filter(Boolean).map(esc).join(' · ')}</span><span class="grow"></span>
@@ -2732,6 +2839,90 @@ const expList = () => list('expenses');
 const lastRate = c => { const l = expList().filter(e => e.cur === c && e.rate > 0).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0]; return l ? +l.rate : null; };
 const tripRate = c => c === baseCur() ? 1 : (+money().rates?.[c] || marketRate(c) || lastRate(c) || null);
 
+/* семьи (общий кошелёк / бюджет) */
+const families = () => (Array.isArray(money().families) ? money().families : []).filter(f => f && f.id && Array.isArray(f.members) && f.members.length >= 2);
+const famInvites = () => (Array.isArray(money().famInvites) ? money().famInvites : []).filter(x => x && x.id && x.from && x.to && x.from !== x.to);
+const famOf = p => families().find(f => f.members.includes(p)) || null;
+const famById = id => families().find(f => f.id === id) || null;
+const famLabel = f => (f.name || f.members.join(' + ')).trim();
+function walletIdOf(p) { const f = famOf(p); return f ? 'fam:' + f.id : 'p:' + p; }
+function walletInfo(wid) {
+  if (String(wid).startsWith('fam:')) { const f = famById(wid.slice(4)); if (f) return { id: wid, label: famLabel(f), members: f.members, fam: f }; }
+  const p = String(wid).startsWith('p:') ? wid.slice(2) : String(wid);
+  return { id: 'p:' + p, label: p, members: [p], fam: null };
+}
+const avGroup = ms => ms.length > 1 ? `<span class="avgrp">${ms.slice(0, 3).map(av).join('')}</span>` : av(ms[0] || '?');
+const myFam = () => me ? famOf(me) : null;
+const myWalletId = () => me ? walletIdOf(me) : null;
+const myFamInvites = () => me ? famInvites().filter(x => x.to === me) : [];
+const eInvAny = (e, ms) => ms.some(p => eInv(e, p));
+function saveMoneyMeta(patch) {
+  const m = { ...money(), ...patch };
+  if (!m.families?.length) delete m.families;
+  if (!m.famInvites?.length) delete m.famInvites;
+  putMeta({ ...data.meta, money: m });
+}
+function famSendInvite(to) {
+  if (!me) { toast('Сначала выбери, кто ты'); return openMe(false); }
+  if (!to || to === me) return;
+  if (famOf(to)) return toast(`${to} уже состоит в семье`);
+  const invs = famInvites();
+  if (invs.some(x => x.from === me && x.to === to)) return toast(`Приглашение для ${to} уже отправлено`);
+  const mf = myFam();
+  invs.push({ id: uid(), from: me, to, famId: mf?.id || null, name: mf ? famLabel(mf) : `${me} + ${to}`, at: Date.now() });
+  saveMoneyMeta({ famInvites: invs });
+  haptic('light'); toast(`Приглашение отправлено: ${to}`);
+}
+function famAccept(invId) {
+  const invs = famInvites(), inv = invs.find(x => x.id === invId);
+  if (!inv) return toast('Приглашение уже неактуально');
+  if (famOf(inv.to)) { saveMoneyMeta({ famInvites: invs.filter(x => x.id !== invId) }); return toast('Ты уже в семье'); }
+  const fams = families().map(f => ({ ...f, members: [...f.members] }));
+  let target = (inv.famId && fams.find(f => f.id === inv.famId)) || fams.find(f => f.members.includes(inv.from));
+  if (target) {
+    const autoOld = target.members.join(' + ');
+    if (!target.members.includes(inv.to)) target.members.push(inv.to);
+    if (!target.name || target.name === autoOld) target.name = target.members.join(' + ');
+  } else {
+    fams.push({ id: uid(), name: inv.name || `${inv.from} + ${inv.to}`, members: [inv.from, inv.to] });
+  }
+  const rest = invs.filter(x => x.id !== invId && x.to !== inv.to && !(x.from === inv.to && x.to === inv.from));
+  saveMoneyMeta({ families: fams, famInvites: rest });
+  haptic('medium'); toast('Общий бюджет семьи включён! 👨‍👩‍👧');
+}
+function famDecline(invId) {
+  saveMoneyMeta({ famInvites: famInvites().filter(x => x.id !== invId) });
+  toast('Приглашение отклонено');
+}
+function famCancel(invId) {
+  saveMoneyMeta({ famInvites: famInvites().filter(x => x.id !== invId) });
+  toast('Приглашение отменено');
+}
+function famLeave() {
+  const mf = myFam(); if (!mf) return;
+  confirmBox(`Выйти из общего бюджета «${famLabel(mf)}»? Твои траты снова будут считаться отдельно.`, ok => {
+    if (!ok) return;
+    const fams = [];
+    for (const f of families()) {
+      if (f.id !== mf.id) { fams.push(f); continue; }
+      const nm = f.members.filter(p => p !== me);
+      if (nm.length >= 2) {
+        const autoOld = f.members.join(' + ');
+        fams.push({ ...f, members: nm, name: !f.name || f.name === autoOld ? nm.join(' + ') : f.name });
+      }
+    }
+    const invs = famInvites().filter(x => x.from !== me);
+    saveMoneyMeta({ families: fams, famInvites: invs });
+    toast('Выход из семьи выполнен');
+    if (sheetOn && $('#mSetForm')) openMoneySet();
+  });
+}
+function famInvitesBannerHtml() {
+  const invs = myFamInvites(); if (!invs.length) return '';
+  return invs.map(inv => `<div class="card faminv"><div class="faminv-t">👨‍👩‍👧 <b>${esc(inv.from)}</b> приглашает объединить бюджет в семью <b>«${esc(inv.name || `${inv.from} + ${inv.to}`)}»</b>.<div class="muted" style="font-size:12.5px;margin-top:2px">Ваши траты, доходы и расчёты с остальными станут общими.</div></div>
+    <div class="faminv-b"><button type="button" class="chip link" data-famacc="${esc(inv.id)}">✓ Принять</button><button type="button" class="chip" data-famdec="${esc(inv.id)}">Отклонить</button></div></div>`).join('');
+}
+
 /* расчёт */
 const eRate = e => !e.cur || e.cur === baseCur() ? 1 : (+e.rate || 0);
 const eBase = e => (+e.amount || 0) * eRate(e);
@@ -2746,18 +2937,33 @@ function eShares(e) {   // доля каждого в валюте траты
 }
 function moneyCalc() {
   const names = new Set(people()), bal = {}, paid = {}, cost = {}, held = {}, back = {}, given = {}, got = {}, cats = {}; let total = 0, n = 0;
-  const add = (o, k, v) => { o[k] = (o[k] || 0) + v; names.add(k); };
+  const wallets = new Set(people().map(walletIdOf)), wBal = {}, wPaid = {}, wCost = {}, wHeld = {}, wBack = {}, wGiven = {}, wGot = {}, wInner = {};
+  const add = (o, k, v) => { o[k] = (o[k] || 0) + v; names.add(k); wallets.add(walletIdOf(k)); };
+  const addW = (o, w, v) => { o[w] = (o[w] || 0) + v; wallets.add(w); };
   for (const e of expList()) {
     const r = eRate(e), A = eBase(e); if (!(A > 0) || !e.payer) continue;
-    if (e.kind === 'tr') { if (!e.recv) continue; add(bal, e.payer, A); add(bal, e.recv, -A); add(given, e.payer, A); add(got, e.recv, A); continue; }
+    const wp = walletIdOf(e.payer);
+    if (e.kind === 'tr') {
+      if (!e.recv) continue;
+      add(bal, e.payer, A); add(bal, e.recv, -A); add(given, e.payer, A); add(got, e.recv, A);
+      const wr = walletIdOf(e.recv);
+      if (wp === wr) { addW(wInner, wp, A); }
+      else { addW(wBal, wp, A); addW(wBal, wr, -A); addW(wGiven, wp, A); addW(wGot, wr, A); }
+      continue;
+    }
     const sh = eShares(e); if (!Object.keys(sh).length) continue;
     const sg = e.kind === 'inc' ? -1 : 1;
     add(bal, e.payer, sg * A); add(sg > 0 ? paid : held, e.payer, A); total += sg * A; n++;
-    for (const [p, v] of Object.entries(sh)) { add(bal, p, -sg * v * r); add(sg > 0 ? cost : back, p, v * r); }
+    addW(wBal, wp, sg * A); addW(sg > 0 ? wPaid : wHeld, wp, A);
+    for (const [p, v] of Object.entries(sh)) {
+      add(bal, p, -sg * v * r); add(sg > 0 ? cost : back, p, v * r);
+      const w = walletIdOf(p); addW(wBal, w, -sg * v * r); addW(sg > 0 ? wCost : wBack, w, v * r);
+    }
     if (sg > 0) cats[e.cat || 'other'] = (cats[e.cat || 'other'] || 0) + A;
   }
-  const net = {}; names.forEach(p => { net[p] = (cost[p] || 0) - (back[p] || 0); });   // доля человека в общих тратах с учётом доходов
-  return { names: [...names], bal, paid, cost, held, back, net, given, got, cats, total, n };
+  const net = {}; names.forEach(p => { net[p] = (cost[p] || 0) - (back[p] || 0); });
+  const wNet = {}; wallets.forEach(w => { wNet[w] = (wCost[w] || 0) - (wBack[w] || 0); });
+  return { names: [...names], bal, paid, cost, held, back, net, given, got, wallets: [...wallets], wBal, wPaid, wCost, wHeld, wBack, wGiven, wGot, wNet, wInner, cats, total, n };
 }
 // кто кому переводит: как можно меньше переводов
 function settle(bal) {
@@ -2785,113 +2991,150 @@ const mZero = () => 0.5 / 10 ** curDec(baseCur());
 const byDateDesc = (a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0);
 function expRow(e, mine) {
   const base = baseCur(), k = e.kind || 'exp', ppl = e.ppl || [], everyone = people().every(p => ppl.includes(p));
+  const mf = mine ? myFam() : null, myMs = mf ? mf.members : (me ? [me] : []);
   let ic, title, sub, small = e.cur && e.cur !== base ? '≈ ' + fmtM(eBase(e)) : '';
-  if (k === 'tr') { ic = '🤝'; title = 'Перевод'; sub = `${av(e.payer)} ${esc(e.payer)} → ${av(e.recv)} ${esc(e.recv)}`; }
-  else { ic = k === 'inc' ? '💵' : (ECATS[e.cat] || ECATS.other)[0]; title = esc(e.title || (k === 'inc' ? 'Доход' : 'Трата'));
+  if (k === 'tr') {
+    const sameFam = walletIdOf(e.payer) === walletIdOf(e.recv) && famOf(e.payer);
+    ic = '🤝'; title = sameFam ? 'Перевод внутри семьи' : 'Перевод';
+    sub = `${av(e.payer)} ${esc(e.payer)} → ${av(e.recv)} ${esc(e.recv)}`;
+  } else {
+    ic = k === 'inc' ? '💵' : (ECATS[e.cat] || ECATS.other)[0]; title = esc(e.title || (k === 'inc' ? 'Доход' : 'Трата'));
     sub = `${av(e.payer)} ${esc(e.payer)} · ${k === 'inc' ? 'на' : 'за'} ${everyone ? 'всех' : `<span class="spp">${ppl.map(av).join('')}</span>`}`;
-    if (mine) small = ppl.includes(me) ? 'моя доля ' + fmtM((eShares(e)[me] || 0) * eRate(e)) : 'без меня'; }
+    if (mine) {
+      const sh = eShares(e), myShare = myMs.reduce((a, p) => a + (sh[p] || 0), 0) * eRate(e);
+      small = myMs.some(p => ppl.includes(p)) ? (mf ? 'доля семьи ' : 'моя доля ') + fmtM(myShare) : (mf ? 'без семьи' : 'без меня');
+    }
+  }
   return `<div class="mrow ${k}" data-exp="${e.id}"><span class="mic">${ic}</span><div class="grow"><div class="t">${title}${Object.keys(e.files || {}).length ? ' 📎' : ''}</div><div class="u">${sub}</div></div>
     <div class="mr"><b>${k === 'inc' ? '+' : ''}${fmtM(+e.amount || 0, e.cur || base)}</b>${small ? `<small>${small}</small>` : ''}</div></div>`;
 }
 function renderMoney() {
-  const el = $('#tab-money'), all = expList(), base = baseCur();
+  const el = $('#tab-money'), all = expList(), base = baseCur(), invBanner = famInvitesBannerHtml();
   if (!all.length) {
-    el.innerHTML = people().length < 2
+    el.innerHTML = invBanner + (people().length < 2
       ? `<div class="card mintro"><div class="big">👥</div><h3>Сначала добавь участников</h3><p>Чтобы делить траты, в поездке должно быть хотя бы двое.</p><button class="madd" data-openme>Добавить участников</button></div>`
       : `<div class="card mintro"><div class="big">💰</div><h3>Общие траты</h3><p>Записывай, кто за что заплатил. Приложение само посчитает, кто кому сколько должен.</p>
         <div class="msteps"><div><b>1</b>Кто-то заплатил за всех: ужин, такси, жильё</div><div><b>2</b>Записал трату: сколько и кто платил</div><div><b>3</b>В конце видно, кто кому переводит</div></div>
         <button class="madd" data-expadd>＋ Записать первую трату</button>
-        <div class="muted">Считаем в валюте: ${esc(CUR[base][1])} (${esc(curSym(base))}) · <a href="#" data-mset>изменить</a><br>Работает и без интернета.</div></div>`;
+        <div class="muted">Считаем в валюте: ${esc(CUR[base][1])} (${esc(curSym(base))}) · <a href="#" data-mset>настройки (курсы, семья)</a><br>Работает и без интернета.</div></div>`);
     return;
   }
-  const c = moneyCalc(), z = mZero(), mine = mMine() && c.names.includes(me), gear = `<button class="mgear" data-mset aria-label="Настройки расходов">⚙️</button>`;
-  mDeals = settle(c.bal);
-  if (me) mDeals.sort((a, b) => (b.from === me || b.to === me) - (a.from === me || a.to === me));   // свои переводы первыми
-  const myB = c.bal[me] || 0, st = myB > z ? 'pos' : myB < -z ? 'neg' : 'zero', nP = c.names.filter(p => c.net[p] > z).length || 1;
-  const myTr = [c.given[me] ? `отдано переводами <b>${fmtM(c.given[me])}</b>` : '', c.got[me] ? `получено переводами <b>${fmtM(c.got[me])}</b>` : ''].filter(Boolean).join(' · ');
-  let h = mine
-    ? `<div class="card mhero ${st}">${gear}<div class="l">${st === 'pos' ? 'Тебе должны вернуть' : st === 'neg' ? 'С тебя' : 'Ты в расчёте'}</div><div class="v">${st === 'zero' ? '🎉' : fmtM(Math.abs(myB))}</div>
-        <div class="s">Всего на всех <b>${fmtM(c.total)}</b> · твоя доля <b>${fmtM(c.net[me] || 0)}</b> · оплачено тобой <b>${fmtM(c.paid[me] || 0)}</b>${myTr ? ' · ' + myTr : ''}</div></div>`
+  const c = moneyCalc(), z = mZero(), mf = myFam(), myW = myWalletId(), myMs = mf ? mf.members : (me ? [me] : []);
+  const mine = mMine() && myW && c.wallets.includes(myW), gear = `<button class="mgear" data-mset aria-label="Настройки расходов">⚙️</button>`;
+  mDeals = settle(c.wBal);
+  if (myW) mDeals.sort((a, b) => (b.from === myW || b.to === myW) - (a.from === myW || a.to === myW));   // свои переводы первыми
+  const myB = myW ? (c.wBal[myW] || 0) : 0, st = myB > z ? 'pos' : myB < -z ? 'neg' : 'zero', nP = c.names.filter(p => c.net[p] > z).length || 1;
+  const myTr = myW ? [c.wGiven[myW] ? `отдано переводами <b>${fmtM(c.wGiven[myW])}</b>` : '', c.wGot[myW] ? `получено переводами <b>${fmtM(c.wGot[myW])}</b>` : ''].filter(Boolean).join(' · ') : '';
+  const heroLbl = mf
+    ? `👨‍👩‍👧 ${esc(famLabel(mf))} · ${st === 'pos' ? 'вам должны вернуть' : st === 'neg' ? 'с вашей семьи' : 'семья в расчёте'}`
+    : (st === 'pos' ? 'Тебе должны вернуть' : st === 'neg' ? 'С тебя' : 'Ты в расчёте');
+  let h = invBanner + (mine
+    ? `<div class="card mhero ${st}">${gear}<div class="l">${heroLbl}</div><div class="v">${st === 'zero' ? '🎉' : fmtM(Math.abs(myB))}</div>
+        <div class="s">Всего на всех <b>${fmtM(c.total)}</b> · ${mf ? 'доля семьи' : 'твоя доля'} <b>${fmtM(c.wNet[myW] || 0)}</b> · ${mf ? 'оплачено семьёй' : 'оплачено тобой'} <b>${fmtM(c.wPaid[myW] || 0)}</b>${myTr ? ' · ' + myTr : ''}</div></div>`
     : `<div class="card mhero">${gear}<div class="l">Всего потрачено</div><div class="v">${fmtM(c.total)}</div>
-        <div class="s">В среднем <b>${fmtM(c.total / nP)}</b> на человека · ${mDeals.length ? `до расчёта ${mDeals.length} ${plural(mDeals.length, 'перевод', 'перевода', 'переводов')}` : 'все в расчёте 🎉'}</div></div>`;
-  const nD = mine ? mDeals.filter(t => t.from === me || t.to === me).length : mDeals.length;
+        <div class="s">В среднем <b>${fmtM(c.total / nP)}</b> на человека · ${mDeals.length ? `до расчёта ${mDeals.length} ${plural(mDeals.length, 'перевод', 'перевода', 'переводов')}` : 'все в расчёте 🎉'}</div></div>`);
+  const nD = mine ? mDeals.filter(t => t.from === myW || t.to === myW).length : mDeals.length;
   h += `<button class="madd" data-expadd>＋ Записать трату</button>
     <div class="seg mseg">${[['debts', '🤝 Кто кому' + (nD ? ' · ' + nD : '')], ['list', '🧾 Траты · ' + all.length], ['stats', '📊 Итоги']].map(([k, l]) => `<button data-mseg="${k}" class="${moneySeg === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
 
   if (moneySeg === 'list') {
-    const L = all.filter(e => !mine || eInv(e, me)).sort(byDateDesc); let day = null, open = false;
-    if (!L.length) h += `<div class="empty"><b>🧾</b>Трат с твоим участием пока нет</div>`;
+    const L = all.filter(e => !mine || eInvAny(e, myMs)).sort(byDateDesc); let day = null, open = false;
+    if (!L.length) h += `<div class="empty"><b>🧾</b>${mf ? 'Трат с участием семьи пока нет' : 'Трат с твоим участием пока нет'}</div>`;
     L.forEach(e => { if (e.date !== day) { day = e.date; if (open) h += `</div>`; open = true;
-        const sum = L.filter(x => x.date === day && (x.kind || 'exp') === 'exp').reduce((a, x) => a + (mine ? (eShares(x)[me] || 0) * eRate(x) : eBase(x)), 0);
-        h += `<div class="mday"><span>${day ? (day === todayKey() ? 'Сегодня, ' : '') + fmtDW(day) : 'Без даты'}</span><span>${sum ? (mine ? 'моя доля ' : '') + fmtM(sum) : ''}</span></div><div class="card mlist">`; }
+        const sum = L.filter(x => x.date === day && (x.kind || 'exp') === 'exp').reduce((a, x) => a + (mine ? myMs.reduce((s, p) => s + (eShares(x)[p] || 0), 0) * eRate(x) : eBase(x)), 0);
+        h += `<div class="mday"><span>${day ? (day === todayKey() ? 'Сегодня, ' : '') + fmtDW(day) : 'Без даты'}</span><span>${sum ? (mine ? (mf ? 'доля семьи ' : 'моя доля ') : '') + fmtM(sum) : ''}</span></div><div class="card mlist">`; }
       h += expRow(e, mine); });
     if (open) h += `</div>`;
-    if (mine && L.length < all.length) h += `<div class="muted mnote" style="text-align:center">Показаны траты с твоим участием. Все траты: переключатель «Все» сверху.</div>`;
+    if (mine && L.length < all.length) h += `<div class="muted mnote" style="text-align:center">Показаны траты ${mf ? 'с участием семьи' : 'с твоим участием'}. Все траты: переключатель «Все» сверху.</div>`;
   } else if (moneySeg === 'stats') h += moneyStats(c, all, mine);
   else {
-    const dl = mDeals.map((t, i) => ({ ...t, i })).filter(t => !mine || t.from === me || t.to === me);
-    h += dl.length ? dl.map(t => { const out = me && t.from === me, inn = me && t.to === me;
-      return `<div class="card mdebt ${out ? 'out' : inn ? 'in' : ''}">${out ? '<div class="mcap">Тебе нужно перевести</div>' : inn ? '<div class="mcap">Тебе переведут</div>' : ''}
-        <div class="md1"><span class="mdp">${av(t.from)}${esc(t.from)}</span><span class="marr">→</span><span class="mdp">${av(t.to)}${esc(t.to)}</span><b class="mdv">${fmtM(t.amount)}</b></div>
-        <button class="mdb" data-paydebt="${t.i}">✓ ${out ? 'Перевод сделан' : inn ? 'Мне вернули' : 'Отдано'}</button></div>`; }).join('')
-      : `<div class="card mok"><b>🎉</b>${mDeals.length ? 'У тебя долгов нет' : 'Все в расчёте, никто никому не должен'}</div>`;
+    const dl = mDeals.map((t, i) => ({ ...t, i })).filter(t => !mine || t.from === myW || t.to === myW);
+    h += dl.length ? dl.map(t => {
+      const wf = walletInfo(t.from), wt = walletInfo(t.to), out = myW && t.from === myW, inn = myW && t.to === myW;
+      return `<div class="card mdebt ${out ? 'out' : inn ? 'in' : ''}">${out ? `<div class="mcap">${mf ? 'Вашей семье нужно перевести' : 'Тебе нужно перевести'}</div>` : inn ? `<div class="mcap">${mf ? 'Вашей семье переведут' : 'Тебе переведут'}</div>` : ''}
+        <div class="md1"><span class="mdp">${avGroup(wf.members)}${esc(wf.label)}</span><span class="marr">→</span><span class="mdp">${avGroup(wt.members)}${esc(wt.label)}</span><b class="mdv">${fmtM(t.amount)}</b></div>
+        <button class="mdb" data-paydebt="${t.i}">✓ ${out ? 'Перевод сделан' : inn ? 'Нам вернули' : 'Отдано'}</button></div>`; }).join('')
+      : `<div class="card mok"><b>🎉</b>${mDeals.length ? (mf ? 'У вашей семьи долгов нет' : 'У тебя долгов нет') : 'Все в расчёте, никто никому не должен'}</div>`;
     if (mine && mDeals.length > dl.length) { const n = mDeals.length - dl.length; h += `<div class="muted mnote" style="text-align:center">У остальных ещё ${n} ${plural(n, 'перевод', 'перевода', 'переводов')}. Чтобы увидеть, переключи «Все» сверху.</div>`; }
-    const ps = [...c.names].sort((a, b) => (c.bal[b] || 0) - (c.bal[a] || 0)), mx = Math.max(1, ...ps.map(p => Math.abs(c.bal[p] || 0)));
-    h += `<div class="h2">Баланс каждого</div><div class="card mbals">${ps.map(p => { const b = c.bal[p] || 0, s = b > z ? 'pos' : b < -z ? 'neg' : '';
-      return `<div class="mbal" data-mperson="${esc(p)}">${av(p)}<span class="n">${esc(p)}${p === me ? ' <span class="muted">(ты)</span>' : ''}</span><span class="bar2">${s ? `<i class="${s}" style="width:${Math.abs(b) / mx * 50}%"></i>` : ''}</span><b class="${s ? 'c' + s : ''}">${s ? (b > 0 ? '+' : '') + fmtM(b) : '0'}</b></div>`; }).join('')}</div>
-      <div class="muted mnote">Зелёный плюс: человеку должны вернуть. Оранжевый минус: он должен отдать. Нажми на имя, чтобы увидеть, из чего сложилась сумма.</div>`;
+    const ws = [...c.wallets].sort((a, b) => (c.wBal[b] || 0) - (c.wBal[a] || 0)), mx = Math.max(1, ...ws.map(w => Math.abs(c.wBal[w] || 0)));
+    h += `<div class="h2">${families().length ? 'Баланс по бюджетам' : 'Баланс каждого'}</div><div class="card mbals">${ws.map(w => {
+      const wi = walletInfo(w), b = c.wBal[w] || 0, s = b > z ? 'pos' : b < -z ? 'neg' : '';
+      const tag = w === myW ? (wi.fam ? ' <span class="muted">(семья)</span>' : ' <span class="muted">(ты)</span>') : (wi.fam ? ' <span class="muted">👨‍👩‍👧</span>' : '');
+      return `<div class="mbal" data-mwallet="${esc(w)}">${avGroup(wi.members)}<span class="n">${esc(wi.label)}${tag}</span><span class="bar2">${s ? `<i class="${s}" style="width:${Math.abs(b) / mx * 50}%"></i>` : ''}</span><b class="${s ? 'c' + s : ''}">${s ? (b > 0 ? '+' : '') + fmtM(b) : '0'}</b></div>`; }).join('')}</div>
+      <div class="muted mnote">Зелёный плюс: должны вернуть. Оранжевый минус: нужно отдать. Нажми на строку, чтобы увидеть детализацию.</div>`;
   }
   el.innerHTML = h;
 }
 function moneyStats(c, all, mine) {
-  const ps = c.names.filter(p => c.net[p] || c.paid[p] || c.given[p] || c.got[p]).sort((a, b) => c.net[b] - c.net[a]), mx = Math.max(1, ...ps.map(p => c.net[p]));
+  const ws = c.wallets.filter(w => c.wNet[w] || c.wPaid[w] || c.wGiven[w] || c.wGot[w]).sort((a, b) => (c.wNet[b] || 0) - (c.wNet[a] || 0)), mx = Math.max(1, ...ws.map(w => c.wNet[w] || 0));
   const dates = all.filter(e => (e.kind || 'exp') === 'exp' && e.date).map(e => e.date).sort(), days = dates.length ? daysBetween(dates[0], dates[dates.length - 1]) + 1 : 1;
-  const cats = Object.entries(c.cats).sort((a, b) => b[1] - a[1]), catT = cats.reduce((a, x) => a + x[1], 0) || 1, nP = ps.filter(p => c.net[p] > 0).length || 1;
-  const subTxt = p => {
-    const parts = [`оплачено ${fmtM(c.paid[p] || 0)}`];
-    if (c.given[p]) parts.push(`переведено +${fmtM(c.given[p])}`);
-    if (c.got[p]) parts.push(`получено −${fmtM(c.got[p])}`);
+  const cats = Object.entries(c.cats).sort((a, b) => b[1] - a[1]), catT = cats.reduce((a, x) => a + x[1], 0) || 1, nP = c.names.filter(p => c.net[p] > 0).length || 1;
+  const subTxt = w => {
+    const parts = [`оплачено ${fmtM(c.wPaid[w] || 0)}`];
+    if (c.wGiven[w]) parts.push(`переведено +${fmtM(c.wGiven[w])}`);
+    if (c.wGot[w]) parts.push(`получено −${fmtM(c.wGot[w])}`);
     return parts.join(' · ');
   };
   return `${mine ? `<div class="card mtot"><div class="mcap">Всего потрачено на всех</div><div class="v">${fmtM(c.total)}</div><div class="muted">${c.n} ${plural(c.n, 'запись', 'записи', 'записей')} · в среднем ${fmtM(c.total / nP)} на человека${days > 1 ? ` · ${fmtM(c.total / days)} в день` : ''}</div></div>`
       : days > 1 ? `<div class="muted mnote">${c.n} ${plural(c.n, 'запись', 'записи', 'записей')} за ${days} ${plural(days, 'день', 'дня', 'дней')} · в среднем ${fmtM(c.total / days)} в день</div>` : ''}
-    <div class="h2">Кто сколько потратил</div><div class="card mbals">${ps.map(p => `<div class="mpr" data-mperson="${esc(p)}">${av(p)}<div class="grow"><div class="n">${esc(p)}</div><div class="mb2"><i style="width:${Math.max(0, c.net[p]) / mx * 100}%;--c:${pColor(p)}"></i></div></div>
-      <div class="mr"><b>${fmtM(c.net[p])}</b><small>${subTxt(p)}</small></div></div>`).join('')}</div>
-    <div class="muted mnote">Крупная сумма: доля человека в общих тратах. Ниже: сколько оплатил сам и сколько перевёл/получил переводами.</div>
+    <div class="h2">Кто сколько потратил</div><div class="card mbals">${ws.map(w => { const wi = walletInfo(w); return `<div class="mpr" data-mwallet="${esc(w)}">${avGroup(wi.members)}<div class="grow"><div class="n">${esc(wi.label)}${wi.fam ? ' <span class="muted" style="font-size:12px">👨‍👩‍👧</span>' : ''}</div><div class="mb2"><i style="width:${Math.max(0, c.wNet[w] || 0) / mx * 100}%;--c:${pColor(wi.members[0])}"></i></div></div>
+      <div class="mr"><b>${fmtM(c.wNet[w] || 0)}</b><small>${subTxt(w)}</small></div></div>`; }).join('')}</div>
+    <div class="muted mnote">Крупная сумма: доля ${families().length ? 'бюджета' : 'человека'} в общих тратах. Ниже: оплачено и внешние переводы.</div>
     ${cats.length ? `<div class="h2">На что ушло</div><div class="card mbals">${cats.map(([k, v]) => `<div class="mpr"><span class="mic">${(ECATS[k] || ECATS.other)[0]}</span><div class="grow"><div class="n">${(ECATS[k] || ECATS.other)[1]}</div><div class="mb2"><i style="width:${v / catT * 100}%"></i></div></div>
       <div class="mr"><b>${fmtM(v)}</b><small>${Math.round(v / catT * 100)}%</small></div></div>`).join('')}</div>` : ''}
-    <div class="btns" style="margin:14px 2px 0"><button class="chip link" data-mcopy>📋 Скопировать итог в чат</button><button class="chip" data-mcsv>⬇️ Таблица для Excel</button><button class="chip" data-mset>⚙️ Валюта, курсы, доли</button></div>`;
+    <div class="btns" style="margin:14px 2px 0"><button class="chip link" data-mcopy>📋 Скопировать итог в чат</button><button class="chip" data-mcsv>⬇️ Таблица для Excel</button><button class="chip" data-mset>⚙️ Валюта, курсы, семья</button></div>`;
 }
-function openPerson(p) {
-  const c = moneyCalc(), b = c.bal[p] || 0, z = mZero(), s = b > z ? 'pos' : b < -z ? 'neg' : '';
+function openWallet(wid) {
+  const wi = walletInfo(wid), ms = wi.members, isFam = ms.length > 1;
+  const c = moneyCalc(), b = c.wBal[wi.id] || 0, z = mZero(), s = b > z ? 'pos' : b < -z ? 'neg' : '';
   const line = (l, v, cls = '') => `<div class="mln ${cls}"><span>${l}</span><b>${v}</b></div>`;
-  const rows = expList().filter(e => eInv(e, p)).sort(byDateDesc).map(e => { const k = e.kind || 'exp', A = eBase(e), sh = k === 'tr' ? 0 : (eShares(e)[p] || 0) * eRate(e), pay = e.payer === p ? A : 0;
-    const eff = k === 'tr' ? (e.payer === p ? A : -A) : k === 'inc' ? sh - pay : pay - sh;
-    const why = k === 'tr' ? (e.payer === p ? `отдано: ${esc(e.recv)}` : `получено: ${esc(e.payer)}`) : k === 'inc' ? [sh ? 'доля ' + fmtM(sh) : '', pay ? 'на руках ' + fmtM(pay) : ''].filter(Boolean).join(' − ') : [pay ? 'оплата ' + fmtM(pay) : '', sh ? 'доля ' + fmtM(sh) : ''].filter(Boolean).join(' − ');
-    return `<div class="mrow" data-exp="${e.id}"><span class="mic">${k === 'tr' ? '🤝' : k === 'inc' ? '💵' : (ECATS[e.cat] || ECATS.other)[0]}</span><div class="grow"><div class="t">${k === 'tr' ? 'Перевод' : esc(e.title || '')}</div><div class="u">${fmtD(e.date)} · ${why}</div></div>
-      <div class="mr"><b class="${eff > z ? 'cpos' : eff < -z ? 'cneg' : ''}">${eff > 0 ? '+' : ''}${fmtM(eff)}</b></div></div>`; }).join('');
-  openSheet(`<h2 style="display:flex;align-items:center;gap:8px">${av(p)} ${esc(p)}</h2>
-    <div class="sec">${line('Оплачено за общее', (c.paid[p] ? '+' : '') + fmtM(c.paid[p] || 0))}${line('Доля в общих тратах', fmtM(-(c.cost[p] || 0)))}${c.back[p] ? line('Доля в общих доходах', '+' + fmtM(c.back[p])) : ''}${c.held[p] ? line('Общие деньги на руках', fmtM(-c.held[p])) : ''}
-      ${c.given[p] ? line('Отдано переводами', '+' + fmtM(c.given[p])) : ''}${c.got[p] ? line('Получено переводами', fmtM(-c.got[p])) : ''}
+  const rows = expList().filter(e => eInvAny(e, ms)).sort(byDateDesc).map(e => {
+    const k = e.kind || 'exp', A = eBase(e);
+    if (k === 'tr') {
+      const pIn = ms.includes(e.payer), rIn = ms.includes(e.recv);
+      if (pIn && rIn) {
+        return `<div class="mrow" data-exp="${e.id}"><span class="mic">🤝</span><div class="grow"><div class="t">Перевод внутри семьи</div><div class="u">${fmtD(e.date)} · ${esc(e.payer)} → ${esc(e.recv)} · ${fmtM(A)}</div></div>
+          <div class="mr"><b class="muted">0</b></div></div>`;
+      }
+      const eff = pIn ? A : -A;
+      const why = pIn ? `${isFam ? esc(e.payer) + ' → ' : 'отдано: '}${esc(e.recv)}` : `${isFam ? esc(e.payer) + ' → ' + esc(e.recv) : 'получено: ' + esc(e.payer)}`;
+      return `<div class="mrow" data-exp="${e.id}"><span class="mic">🤝</span><div class="grow"><div class="t">Перевод</div><div class="u">${fmtD(e.date)} · ${why}</div></div>
+        <div class="mr"><b class="${eff > z ? 'cpos' : eff < -z ? 'cneg' : ''}">${eff > 0 ? '+' : ''}${fmtM(eff)}</b></div></div>`;
+    }
+    const shMap = eShares(e), sh = ms.reduce((a, p) => a + (shMap[p] || 0), 0) * eRate(e), pay = ms.includes(e.payer) ? A : 0;
+    const eff = k === 'inc' ? sh - pay : pay - sh;
+    const why = k === 'inc'
+      ? [sh ? 'доля ' + fmtM(sh) : '', pay ? `на руках (${esc(e.payer)}) ` + fmtM(pay) : ''].filter(Boolean).join(' − ')
+      : [pay ? `оплата${isFam ? ' (' + esc(e.payer) + ')' : ''} ` + fmtM(pay) : '', sh ? 'доля ' + fmtM(sh) : ''].filter(Boolean).join(' − ');
+    return `<div class="mrow" data-exp="${e.id}"><span class="mic">${k === 'inc' ? '💵' : (ECATS[e.cat] || ECATS.other)[0]}</span><div class="grow"><div class="t">${esc(e.title || '')}</div><div class="u">${fmtD(e.date)} · ${why}</div></div>
+      <div class="mr"><b class="${eff > z ? 'cpos' : eff < -z ? 'cneg' : ''}">${eff > 0 ? '+' : ''}${fmtM(eff)}</b></div></div>`;
+  }).join('');
+  const memBreak = isFam ? `<div class="h2">Вклад участников семьи</div><div class="sec">${ms.map(p => line(`${av(p)} ${esc(p)}`, `оплачено ${fmtM(c.paid[p] || 0)} · доля ${fmtM(c.net[p] || 0)}`)).join('')}</div>` : '';
+  openSheet(`<h2 style="display:flex;align-items:center;gap:8px">${avGroup(ms)} ${esc(wi.label)}</h2>
+    ${isFam ? `<div class="muted" style="margin:-6px 0 10px">👨‍👩‍👧 Общий бюджет: ${esc(ms.join(', '))}</div>` : ''}
+    <div class="sec">${line(isFam ? 'Оплачено семьёй' : 'Оплачено за общее', (c.wPaid[wi.id] ? '+' : '') + fmtM(c.wPaid[wi.id] || 0))}${line(isFam ? 'Доля семьи в тратах' : 'Доля в общих тратах', fmtM(-(c.wCost[wi.id] || 0)))}${c.wBack[wi.id] ? line('Доля в общих доходах', '+' + fmtM(c.wBack[wi.id])) : ''}${c.wHeld[wi.id] ? line('Общие деньги на руках', fmtM(-c.wHeld[wi.id])) : ''}
+      ${c.wGiven[wi.id] ? line('Отдано переводами', '+' + fmtM(c.wGiven[wi.id])) : ''}${c.wGot[wi.id] ? line('Получено переводами', fmtM(-c.wGot[wi.id])) : ''}
       ${line(s === 'pos' ? 'Итого должны вернуть' : s === 'neg' ? 'Итого нужно отдать' : 'Итого: в расчёте', `<span class="${s ? 'c' + s : ''}">${fmtM(Math.abs(b))}</span>`, 'tot')}</div>
-    <div class="muted mnote">Считаем так: сколько человек оплатил сам, минус его доля в общих тратах. Переводы и общие доходы тоже учтены.</div>
-    <div class="h2">Из чего сложилось</div>${rows ? `<div class="sec">${rows}</div>` : '<div class="empty">Записей нет</div>'}`, { key: 'person:' + p, reopen: () => openPerson(p) });
+    ${memBreak}
+    <div class="muted mnote">${isFam ? 'Траты и доходы участников семьи считаются вместе, а внутренние переводы между ними не влияют на расчёт с остальными.' : 'Считаем так: сколько человек оплатил сам, минус его доля в общих тратах. Переводы и общие доходы тоже учтены.'}</div>
+    <div class="h2">Из чего сложилось</div>${rows ? `<div class="sec">${rows}</div>` : '<div class="empty">Записей нет</div>'}`, { key: 'wallet:' + wi.id, reopen: () => openWallet(wi.id) });
 }
+const openPerson = p => openWallet('p:' + p);
 function moneyText() {
-  const c = moneyCalc(), deals = settle(c.bal), ps = c.names.filter(p => c.net[p] || c.paid[p]);
+  const c = moneyCalc(), deals = settle(c.wBal), ws = c.wallets.filter(w => c.wNet[w] || c.wPaid[w]);
   const L = [`💰 ${data.meta?.title || 'Поездка'}: расходы`, `Всего: ${fmtM(c.total)}`, '', deals.length ? 'Кто кому переводит:' : 'Все в расчёте 🎉'];
-  deals.forEach(t => L.push(`• ${t.from} → ${t.to}: ${fmtM(t.amount)}`));
-  if (ps.length) { L.push('', 'Доля каждого в общих тратах:'); ps.forEach(p => { const tr = [c.given[p] ? 'переведено +' + fmtM(c.given[p]) : '', c.got[p] ? 'получено −' + fmtM(c.got[p]) : ''].filter(Boolean).join(', '); L.push(`• ${p}: ${fmtM(c.net[p])} (оплачено ${fmtM(c.paid[p] || 0)}${tr ? ', ' + tr : ''})`); }); }
+  deals.forEach(t => L.push(`• ${walletInfo(t.from).label} → ${walletInfo(t.to).label}: ${fmtM(t.amount)}`));
+  if (ws.length) { L.push('', 'Доля в общих тратах:'); ws.forEach(w => { const wi = walletInfo(w); const tr = [c.wGiven[w] ? 'переведено +' + fmtM(c.wGiven[w]) : '', c.wGot[w] ? 'получено −' + fmtM(c.wGot[w]) : ''].filter(Boolean).join(', '); L.push(`• ${wi.label}: ${fmtM(c.wNet[w])} (оплачено ${fmtM(c.wPaid[w] || 0)}${tr ? ', ' + tr : ''})`); }); }
   return L.join('\n').replace(/ /g, ' ');
 }
 function moneyCsv() {
-  const base = baseCur(), c = moneyCalc(), P = c.names, n = (v, d = 2) => String(rnd(+v || 0, d)).replace('.', ',');
+  const base = baseCur(), c = moneyCalc(), P = c.names, W = c.wallets, n = (v, d = 2) => String(rnd(+v || 0, d)).replace('.', ',');
   const q = v => { const s = String(v ?? ''); return /[";\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const rows = [['Дата', 'Вид', 'Название', 'Категория', 'Сумма', 'Валюта', 'Курс', 'Сумма, ' + base, 'Кто платил', 'Кому / за кого', ...P.map(p => 'Доля: ' + p), 'Комментарий']];
   expList().sort((a, b) => -byDateDesc(a, b)).forEach(e => { const k = e.kind || 'exp', sh = k === 'tr' ? {} : eShares(e), r = eRate(e);
     rows.push([e.date || '', EKIND[k][1], k === 'tr' ? 'Перевод' : e.title || '', k === 'exp' ? (ECATS[e.cat] || ECATS.other)[1] : '', n(e.amount), e.cur || base, n(r, 6), n(eBase(e)), e.payer || '', k === 'tr' ? e.recv || '' : (e.ppl || []).join(', '),
       ...P.map(p => sh[p] ? n((k === 'inc' ? -1 : 1) * sh[p] * r) : ''), e.note || '']); });
-  rows.push([], ['Баланс, ' + base + ' (плюс: должны вернуть, минус: нужно отдать)'], ...P.map(p => [p, n(c.bal[p] || 0)]), [], ['Кто кому переводит, ' + base], ...settle(c.bal).map(t => [t.from, t.to, n(t.amount)]));
+  rows.push([], ['Баланс, ' + base + ' (плюс: должны вернуть, минус: нужно отдать)'], ...W.map(w => [walletInfo(w).label, n(c.wBal[w] || 0)]), [], ['Кто кому переводит, ' + base], ...settle(c.wBal).map(t => [walletInfo(t.from).label, walletInfo(t.to).label, n(t.amount)]));
   return '﻿' + rows.map(r => r.map(q).join(';')).join('\r\n');
 }
 async function moneyExport() {
@@ -2899,30 +3142,68 @@ async function moneyExport() {
   try { const f = new File([blob], name, { type: 'text/csv' }); if (navigator.canShare?.({ files: [f] })) { await navigator.share({ files: [f], title: 'Расходы' }); return; } } catch (err) { if (err?.name === 'AbortError') return; }
   const l = document.createElement('a'); l.href = URL.createObjectURL(blob); l.download = name; l.click(); toast('Таблица скачана: ' + name);
 }
-function openMoneySet() {
-  const base = baseCur(), m = money(), W = m.w || {};
-  const used = [...new Set([...expList().map(e => e.cur), ...stopsSorted().map(curOfStop)].filter(c => curEnsure(c) && c !== base))];
+let mSetExtraCurs = [];
+function openMoneySet(addCur) {
+  if (addCur && curEnsure(addCur) && !mSetExtraCurs.includes(addCur)) mSetExtraCurs.push(addCur);
+  else if (!addCur) mSetExtraCurs = [];
+  const base = baseCur(), m = money(), mf = myFam(), invs = famInvites();
+  const used = [...new Set([...Object.keys(m.rates || {}), ...expList().map(e => e.cur), ...stopsSorted().map(curOfStop), ...mSetExtraCurs].filter(c => curEnsure(c) && c !== base))];
+  const addable = (curAll(), Object.keys(CUR)).filter(c => c !== base && !used.includes(c)).sort((x, y) => CUR[x][1].localeCompare(CUR[y][1], 'ru'));
+  const freePpl = people().filter(p => p !== me && !famOf(p) && !invs.some(x => x.from === me && x.to === p));
+  const myOut = me ? invs.filter(x => x.from === me) : [], otherFams = families().filter(f => !mf || f.id !== mf.id);
+  const famSec = !me
+    ? `<div class="sec"><div class="muted" style="font-size:13.5px">Чтобы создать семью или принять приглашение, сначала выбери себя: <a href="#" data-openme>кто ты?</a></div></div>`
+    : `${famInvitesBannerHtml()}<div class="sec fambox">${mf
+        ? `<div class="famrow">${avGroup(mf.members)}<div class="grow"><b>${esc(famLabel(mf))}</b><div class="muted" style="font-size:12px">${esc(mf.members.join(', '))}</div></div><button type="button" class="chip" style="color:var(--red)" data-famleave>Выйти</button></div>
+           <label class="f" style="margin:2px 0"><span>Название семьи</span><input name="fam_name" value="${esc(famLabel(mf))}" placeholder="Например: Никита + Диана"></label>
+           ${freePpl.length ? `<div class="muted" style="font-size:12.5px">Добавить ещё в семью:</div><div class="chips">${freePpl.map(p => `<button type="button" class="chip" data-faminv="${esc(p)}">＋ ${av(p)} ${esc(p)}</button>`).join('')}</div>` : ''}`
+        : `${freePpl.length
+            ? `<div class="muted" style="font-size:13px">Пригласи участника в общий бюджет — после подтверждения ваши траты и расчёты объединятся:</div>
+               <div class="chips">${freePpl.map(p => `<button type="button" class="chip link" data-faminv="${esc(p)}">＋ Пригласить: ${esc(p)}</button>`).join('')}</div>`
+            : `<div class="muted" style="font-size:13px">Свободных участников для приглашения пока нет.</div>`}`}
+      ${myOut.map(x => `<div class="famrow"><span class="grow" style="font-size:13.5px">⏳ Приглашение отправлено: <b>${esc(x.to)}</b></span><button type="button" class="chip" data-famcan="${esc(x.id)}">Отменить</button></div>`).join('')}
+      ${otherFams.map(f => `<div class="famrow">${avGroup(f.members)}<span class="grow" style="font-size:13.5px"><b>${esc(famLabel(f))}</b> <span class="muted">(${esc(f.members.join(', '))})</span></span></div>`).join('')}
+      </div>`;
   openSheet(`<form id="mSetForm" autocomplete="off"><h2>⚙️ Настройки расходов</h2>
     <label class="f"><span>В какой валюте считаем долги</span><select name="base">${(curAll(), Object.entries(CUR)).sort((x, y) => x[1][1].localeCompare(y[1][1], 'ru')).map(([c, [s, n]]) => `<option value="${c}" ${c === base ? 'selected' : ''}>${esc(n)} · ${esc(s)}</option>`).join('')}</select></label>
-    ${used.length ? `<div class="h2">Курсы</div><div class="muted mnote">${fx ? `Курс подставляется сам, по данным на ${fmtD(fx.date)}.` : 'Курсы подгрузятся, когда появится интернет.'} Меняли деньги по другому курсу? Впиши свой: он будет подставляться в новые траты.</div>
-      <div class="sec">${used.map(c => { const mr = marketRate(c), u = rateUnit(+m.rates?.[c] || mr || 1);
-        return `<label class="mrate"><span class="ru">${fmtN(u)} ${esc(curSym(c))} =</span><input name="r_${c}" data-u="${u}" inputmode="decimal" placeholder="${mr ? sig(mr * u) : 'курс'}" value="${m.rates?.[c] ? inpN(m.rates[c] * u, 4) : ''}"><span>${esc(curSym(base))}</span></label>`; }).join('')}</div>
-      ${expList().length ? `<label class="mchk"><input type="checkbox" name="recalc"> Пересчитать по этим курсам и уже записанные траты</label>` : ''}` : ''}
+    <div class="h2">Фиксированные курсы поездки</div>
+    <div class="muted mnote">${fx ? `Автокурс на ${fmtD(fx.date)}.` : 'Автокурсы подгрузятся с интернетом.'} Впиши свой курс или нажми 🔒 — он зафиксируется на всю поездку. Для отдельной траты курс всё равно можно поменять вручную.</div>
+    <div class="sec">${used.length ? used.map(c => { const mr = marketRate(c), cur = +m.rates?.[c] || 0, u = rateUnit(cur || mr || 1);
+        return `<div class="mrate"><span class="ru">${fmtN(u)} ${esc(curSym(c))} =</span><input name="r_${c}" data-u="${u}" inputmode="decimal" placeholder="${mr ? sig(mr * u) : 'курс'}" value="${cur ? inpN(cur * u, 4) : ''}"><span>${esc(curSym(base))}</span>${cur ? `<button type="button" class="mrate-btn" data-mrateclr="${c}" title="Сбросить на автокурс">×</button>` : mr ? `<button type="button" class="mrate-btn fix" data-mratefix="${c}|${inpN(mr * u, 4)}" title="Зафиксировать текущий курс">🔒</button>` : ''}</div>`; }).join('') : '<div class="muted" style="font-size:13px">Добавь валюту ниже, чтобы зафиксировать её курс.</div>'}
+      ${addable.length ? `<div style="padding-top:8px;border-top:1px solid var(--line);margin-top:6px"><select id="mAddCur" style="width:100%"><option value="">＋ Зафиксировать курс другой валюты…</option>${addable.map(c => `<option value="${c}">${esc(CUR[c][1])} · ${esc(curSym(c))}</option>`).join('')}</select></div>` : ''}</div>
+    ${used.length && expList().length ? `<label class="mchk"><input type="checkbox" name="recalc"> Пересчитать записанные траты по этим курсам (не трогая траты со своим отдельным курсом)</label>` : ''}
+    <div class="h2">👨‍👩‍👧 Семья (общий бюджет)</div>
+    <div class="muted mnote">Объединённый кошелёк: траты и доходы семьи складываются, переводы внутри семьи не создают долгов, а расчёт с остальными идёт на семью целиком.</div>
+    ${famSec}
     <div class="h2">Доли по умолчанию</div><div class="muted mnote">Обычно у каждого одна доля. Если кто-то платит за двоих, поставь ему 2, ребёнку можно 0,5. Так будут делиться новые траты.</div>
     <div class="sec">${people().map((p, i) => `<label class="mrate">${av(p)}<span class="grow">${esc(p)}</span><span>×</span><input name="w_${i}" inputmode="decimal" value="${inpN(defW(p), 2)}" style="max-width:76px;flex:none"></label>`).join('')}</div>
     <div class="actions"><button type="button" class="btn" data-close>Отмена</button><button class="btn pri">Сохранить</button></div></form>`);
 }
 function moneySetSave(f) {
-  const old = baseCur(), nb = f.elements.base.value, rates = {}, w = {}, all = expList();
+  const old = baseCur(), nb = f.elements.base.value, rates = {}, w = {}, all = expList(), curM = money();
   f.querySelectorAll('input[name^="r_"]').forEach(i => { const v = num(i.value); if (v > 0) rates[i.name.slice(2)] = +(v / +i.dataset.u).toPrecision(8); });
   people().forEach((p, i) => { const el = f.elements['w_' + i], v = num(el.value); if (el.value.trim() !== '' && v !== 1 && !/[.$#\[\]\/]/.test(p)) w[p] = v; });
-  const next = { base: nb }; if (nb === old && Object.keys(rates).length) next.rates = rates; if (Object.keys(w).length) next.w = w;
+  const next = { base: nb };
+  if (nb === old && Object.keys(rates).length) next.rates = rates;
+  if (Object.keys(w).length) next.w = w;
+  let fams = families();
+  const mf = myFam(), famNameEl = f.elements.fam_name;
+  if (mf && famNameEl) {
+    const nm = famNameEl.value.trim() || mf.members.join(' + ');
+    fams = fams.map(x => x.id === mf.id ? { ...x, name: nm } : x);
+  }
+  if (fams.length) next.families = fams;
+  if (famInvites().length) next.famInvites = famInvites();
   const apply = () => { withLog('money', () => {
       if (nb !== old) { const k = marketRate(old, nb);   // другая основная валюта: все траты переводим по сегодняшнему курсу
         all.forEach(e => { const c = e.cur || old; put('expenses', e.id, { ...data.expenses[e.id], cur: c, rate: c === nb ? undefined : +((c === old ? 1 : +e.rate || 0) * k).toPrecision(8) }); }); }
-      else if (f.elements.recalc?.checked) all.forEach(e => { const r = e.cur && e.cur !== old ? rates[e.cur] || marketRate(e.cur) : null; if (r && Math.abs(r / (+e.rate || 1) - 1) > 1e-9) put('expenses', e.id, { ...data.expenses[e.id], rate: +r.toPrecision(8) }); });
+      else if (f.elements.recalc?.checked) all.forEach(e => {
+        if (e.customRate) return;   // отдельный курс конкретной траты не затираем
+        const r = e.cur && e.cur !== old ? rates[e.cur] || marketRate(e.cur) : null;
+        if (r && Math.abs(r / (+e.rate || 1) - 1) > 1e-9) put('expenses', e.id, { ...data.expenses[e.id], rate: +r.toPrecision(8) });
+      });
       putMeta({ ...data.meta, money: next }); });
-    closeSheet(); toast('Сохранено'); };
+    mSetExtraCurs = []; closeSheet(); toast('Сохранено'); };
   if (nb !== old && all.length) {
     if (!marketRate(old, nb)) return toast('Нужен интернет, чтобы узнать курс для пересчёта');
     return confirmBox(`Считать долги в валюте «${CUR[nb][1]}» (${curSym(nb)})? Все записанные траты пересчитаются по сегодняшнему курсу.`, ok => ok && apply());
@@ -2942,11 +3223,16 @@ function openExpense(id, preset = {}) {
   const src = old || preset, date = src.date || todayKey(), base = baseCur(), kind = src.kind || 'exp';
   const hasW = people().some(p => defW(p) !== 1);
   const st = { id: id || null, kind, amount: src.amount ? inpN(+src.amount, 2) : '', cur: curEnsure(src.cur) ? src.cur : kind === 'tr' ? base : defCur(date), rate: null, manual: !!old,
+    customRate: !!(old?.customRate), editRate: false,
     title: src.title || '', cat: src.cat || '', catAuto: !old, payer: src.payer || (people().includes(me) ? me : people()[0]) || '', recv: src.recv || '',
     ppl: src.ppl ? [...src.ppl] : pplOn(date), split: src.split || (hasW && !old ? 'sh' : 'eq'), parts: {}, date, note: src.note || '', files: { ...(src.files || {}) }, rm: [], picked: [],
     more: !!(src.note || Object.keys(src.files || {}).length), touched: !!src.ppl, curTouched: !!src.cur, upd: old?.updatedAt, updBy: old?.updatedBy };
   if (src.parts && src.ppl) src.ppl.forEach((p, i) => { if (src.parts[i] != null) st.parts[p] = inpN(+src.parts[i], 4); });
   exf = st; st.rate = old?.rate && old.cur === st.cur ? +old.rate : tripRate(st.cur);
+  if (old && old.rate && old.cur && old.cur !== base && !old.customRate) {
+    const tr = tripRate(old.cur);
+    if (tr && Math.abs(+old.rate / tr - 1) > 0.002) st.customRate = true;
+  }
   const html = exHtml(), foot = exFoot();
   openSheet(html, { foot }); exf = st;
   if (!id && !st.amount) setTimeout(() => { if (exf === st) $('#exAmt')?.focus(); }, 350);
@@ -2975,11 +3261,23 @@ function exSplitHtml() {
       ${s === 'ex' ? `<button type="button" class="chip link" data-exfill>Остаток поровну на пустые строки</button>` : ''}</div>`;
   return h;
 }
-const exRateHint = () => { const r = +exf.rate || 0; return r ? `Курс ${rateTxt(exf.cur, r)}${exf.manual && !exf.id ? ' (твой)' : ''}. Платили по другому? Поправь сумму выше.` : `Курса под рукой нет: впиши, сколько это в ${curSym(baseCur())}`; };
+const exRateHint = () => {
+  const r = +exf.rate || 0;
+  if (!r) return `Курса под рукой нет: впиши сумму в ${curSym(baseCur())} или свой курс`;
+  const hasTripFix = +money().rates?.[exf.cur] > 0;
+  const tag = exf.customRate ? '✎ Свой курс для этой траты' : hasTripFix ? '🔒 Курс поездки' : 'Автокурс';
+  return `${tag}: ${rateTxt(exf.cur, r)}`;
+};
 function exConvHtml() {
   const base = baseCur(); if (exf.cur === base) return '';
-  const A = num(exf.amount), r = +exf.rate || 0;
-  return `<div class="mconv"><span>Это</span><input id="exBase" inputmode="decimal" placeholder="сколько в ${esc(curSym(base))}?" value="${A && r ? inpN(A * r, curDec(base)) : ''}"><b>${esc(curSym(base))}</b></div><div class="hint-s" id="exRateTxt" style="margin:-2px 2px 4px">${esc(exRateHint())}</div>`;
+  const A = num(exf.amount), r = +exf.rate || 0, u = rateUnit(r || tripRate(exf.cur) || 1);
+  const actBtns = exf.customRate
+    ? `<button type="button" class="chip" style="padding:3px 8px;font-size:12px" data-exrate-tog>${exf.editRate ? 'Скрыть' : '✎ Изменить'}</button><button type="button" class="chip link" style="padding:3px 8px;font-size:12px" data-exrate-reset>↩ По курсу поездки</button>`
+    : `<button type="button" class="chip link" style="padding:3px 8px;font-size:12px" data-exrate-tog>${exf.editRate ? 'Скрыть' : '✎ Свой курс'}</button>`;
+  const rateBox = exf.editRate
+    ? `<div class="mrate-inline"><span>${fmtN(u)} ${esc(curSym(exf.cur))} =</span><input id="exRateInp" data-u="${u}" inputmode="decimal" placeholder="${r ? sig(r * u) : 'курс'}" value="${r ? inpN(r * u, 4) : ''}"><b>${esc(curSym(base))}</b></div>` : '';
+  return `<div class="mconv"><span>Это</span><input id="exBase" inputmode="decimal" placeholder="сколько в ${esc(curSym(base))}?" value="${A && r ? inpN(A * r, curDec(base)) : ''}"><b>${esc(curSym(base))}</b></div>
+    <div class="mrate-row"><div class="hint-s" id="exRateTxt">${esc(exRateHint())}</div><div style="display:flex;gap:5px;flex-wrap:wrap">${actBtns}</div></div>${rateBox}`;
 }
 function exHtml() {
   const k = exf.kind, P = exNames(), today = todayKey(), curs = exCurs(), rest = (curAll(), Object.keys(CUR)).filter(c => !curs.includes(c)).sort((x, y) => CUR[x][1].localeCompare(CUR[y][1], 'ru'));
@@ -3022,16 +3320,17 @@ function exLive() {
   const hint = $('#exHint'); if (hint) hint.innerHTML = exHintHtml();
   const { out } = exShareCalc(); document.querySelectorAll('#expForm [data-exres]').forEach(el => { el.textContent = fmtM(out[exf.ppl[+el.dataset.exres]] || 0, exf.cur); });
 }
-function exSetCur(c) { if (!curEnsure(c)) return; exSync(); exf.cur = c; exf.curTouched = true; exf.rate = tripRate(c); exf.manual = false; exPaint(); }
+function exSetCur(c) { if (!curEnsure(c)) return; exSync(); exf.cur = c; exf.curTouched = true; exf.rate = tripRate(c); exf.manual = false; exf.customRate = false; exf.editRate = false; exPaint(); }
 function exSetDate(d) {
   exSync(); exf.date = d || todayKey();
-  if (!exf.id && exf.kind !== 'tr') { if (!exf.touched) exf.ppl = pplOn(exf.date); if (!exf.curTouched) { const c = defCur(exf.date); if (c !== exf.cur) { exf.cur = c; exf.rate = tripRate(c); exf.manual = false; } } }
+  if (!exf.id && exf.kind !== 'tr') { if (!exf.touched) exf.ppl = pplOn(exf.date); if (!exf.curTouched) { const c = defCur(exf.date); if (c !== exf.cur) { exf.cur = c; exf.rate = tripRate(c); exf.manual = false; exf.customRate = false; exf.editRate = false; } } }
   exPaint();
 }
 function exInput(e) {
   const t = e.target, base = baseCur(); sheetDirty = true;
   if (t.id === 'exAmt') { exf.amount = t.value; const b = $('#exBase'), A = num(t.value), r = +exf.rate || 0; if (b && r) b.value = A ? inpN(A * r, curDec(base)) : ''; exLive(); }
-  else if (t.id === 'exBase') { const A = num(exf.amount), v = num(t.value); if (A > 0 && v > 0) { exf.rate = v / A; exf.manual = true; $('#exRateTxt').textContent = exRateHint(); exLive(); } }
+  else if (t.id === 'exBase') { const A = num(exf.amount), v = num(t.value); if (A > 0 && v > 0) { exf.rate = v / A; exf.manual = true; exf.customRate = true; const ri = $('#exRateInp'); if (ri) ri.value = inpN(exf.rate * (+ri.dataset.u || 1), 4); $('#exRateTxt').textContent = exRateHint(); exLive(); } }
+  else if (t.id === 'exRateInp') { const v = num(t.value), u = +t.dataset.u || 1; if (v > 0) { exf.rate = v / u; exf.manual = true; exf.customRate = true; const b = $('#exBase'), A = num(exf.amount); if (b && A > 0) b.value = inpN(A * exf.rate, curDec(base)); $('#exRateTxt').textContent = exRateHint(); exLive(); } }
   else if (t.dataset.expart != null) { exf.parts[exf.ppl[+t.dataset.expart]] = t.value; exLive(); }
   else if (t.id === 'exTitle') { exf.title = t.value;
     if (exf.catAuto && exf.kind === 'exp') { const g = Object.keys(ECAT_RE).find(k => ECAT_RE[k].test(t.value)) || ''; if (g !== exf.cat) { exf.cat = g; document.querySelectorAll('#expForm [data-excat]').forEach(b => b.classList.toggle('on', b.dataset.excat === g)); } } }
@@ -3049,7 +3348,7 @@ async function exSave() {
   if (st.cur !== base) { rate = +st.rate || 0; if (!(rate > 0)) { toast(`Впиши, сколько это в ${curSym(base)}`); $('#exBase')?.focus(); return; } }
   if (!st.payer) return toast(k === 'tr' ? 'Выбери, кто отдал' : k === 'inc' ? 'Выбери, у кого деньги' : 'Выбери, кто платил');
   const old = st.id ? data.expenses?.[st.id] : null;
-  const out = { kind: k, amount: A, cur: st.cur, rate: rate ? +rate.toPrecision(8) : undefined, payer: st.payer, date: st.date || todayKey(), note: st.note.trim(), createdAt: old?.createdAt || Date.now(), createdBy: old ? old.createdBy : author() || undefined };
+  const out = { kind: k, amount: A, cur: st.cur, rate: rate ? +rate.toPrecision(8) : undefined, customRate: st.cur !== base && st.customRate ? true : undefined, payer: st.payer, date: st.date || todayKey(), note: st.note.trim(), createdAt: old?.createdAt || Date.now(), createdBy: old ? old.createdBy : author() || undefined };
   if (k === 'tr') { if (!st.recv || st.recv === st.payer) return toast('Выбери, кому отдали'); out.recv = st.recv; }
   else {
     const ppl = exNames().filter(p => st.ppl.includes(p)); if (!ppl.length) return toast('Отметь, за кого');
@@ -3088,19 +3387,39 @@ function moneyClick(e, T) {
       if (!A) toast('Сначала впиши общую сумму'); else if (!empty.length) toast('Пустых строк нет'); else if (rest <= 0) toast('Остатка нет'); else { const d = curDec(exf.cur), one = Math.floor(rest / empty.length * 10 ** d) / 10 ** d; empty.forEach((p, i) => { exf.parts[p] = inpN(i < empty.length - 1 ? one : rest - one * (empty.length - 1), d); }); exPaint(); } return true; }
     if ((b = q('[data-exday]'))) { exSetDate(addDays(todayKey(), +b.dataset.exday)); return true; }
     if ((b = q('[data-exrmf]'))) { e.preventDefault(); exSync(); exf.rm.push(b.dataset.exrmf); exPaint(); return true; }
+    if (q('[data-exrate-tog]')) { exSync(); exf.editRate = !exf.editRate; exPaint(); if (exf.editRate) setTimeout(() => $('#exRateInp')?.focus(), 50); return true; }
+    if (q('[data-exrate-reset]')) { exSync(); exf.customRate = false; exf.manual = false; exf.editRate = false; exf.rate = tripRate(exf.cur); exPaint(); toast('Применён курс поездки'); return true; }
     if (q('[data-exsave]')) { exSave(); return true; }
     if (q('[data-exdel]')) { const id = exf.id; confirmBox('Удалить эту запись?', ok => { if (ok) { del('expenses', id); closeSheet(); toast('Удалено. Вернуть можно в «🕘 Истории»'); } }); return true; }
   }
+  if ((b = q('[data-mratefix]'))) { const [c, v] = b.dataset.mratefix.split('|'), inp = document.querySelector(`#mSetForm input[name="r_${c}"]`); if (inp) { inp.value = v; toast('Курс подставлен — нажми «Сохранить»'); } return true; }
+  if ((b = q('[data-mrateclr]'))) { const inp = document.querySelector(`#mSetForm input[name="r_${b.dataset.mrateclr}"]`); if (inp) { inp.value = ''; toast('Сброшено на автокурс — нажми «Сохранить»'); } return true; }
+  if ((b = q('[data-faminv]'))) { famSendInvite(b.dataset.faminv); if ($('#mSetForm')) openMoneySet(); return true; }
+  if ((b = q('[data-famacc]'))) { famAccept(b.dataset.famacc); if ($('#mSetForm')) openMoneySet(); return true; }
+  if ((b = q('[data-famdec]'))) { famDecline(b.dataset.famdec); if ($('#mSetForm')) openMoneySet(); return true; }
+  if ((b = q('[data-famcan]'))) { famCancel(b.dataset.famcan); if ($('#mSetForm')) openMoneySet(); return true; }
+  if (q('[data-famleave]')) { famLeave(); return true; }
   if (q('[data-expadd]')) { openExpense(null); return true; }
   if ((b = q('[data-exp]'))) { openExpense(b.dataset.exp); return true; }
   if ((b = q('[data-mseg]'))) { moneySeg = b.dataset.mseg; ls.set('trip-mseg', moneySeg); haptic('soft'); renderMoney(); return true; }
-  if ((b = q('[data-paydebt]'))) { const t = mDeals[+b.dataset.paydebt]; if (t) openExpense(null, { kind: 'tr', payer: t.from, recv: t.to, amount: t.amount, cur: baseCur() }); return true; }
+  if ((b = q('[data-paydebt]'))) { const t = mDeals[+b.dataset.paydebt]; if (t) { const wf = walletInfo(t.from), wt = walletInfo(t.to); openExpense(null, { kind: 'tr', payer: wf.members.includes(me) ? me : wf.members[0], recv: wt.members.includes(me) ? me : wt.members[0], amount: t.amount, cur: baseCur() }); } return true; }
+  if ((b = q('[data-mwallet]'))) { openWallet(b.dataset.mwallet); return true; }
   if ((b = q('[data-mperson]'))) { openPerson(b.dataset.mperson); return true; }
   if (q('[data-mset]')) { e.preventDefault(); openMoneySet(); return true; }
   if (q('[data-mcopy]')) { const t = moneyText(); navigator.clipboard?.writeText(t).then(() => toast('Итог скопирован. Вставь его в чат'), () => toast('Не удалось скопировать')); haptic(); return true; }
   if (q('[data-mcsv]')) { moneyExport(); return true; }
   return false;
 }
+document.addEventListener('change', e => {
+  if (e.target.id === 'mAddCur' && e.target.value) {
+    const f = $('#mSetForm'), saved = {};
+    if (f) f.querySelectorAll('input[name^="r_"]').forEach(i => { if (i.value.trim()) saved[i.name] = i.value; });
+    const c = e.target.value;
+    openMoneySet(c);
+    const nf = $('#mSetForm');
+    if (nf) { Object.entries(saved).forEach(([k, v]) => { if (nf.elements[k]) nf.elements[k].value = v; }); nf.elements['r_' + c]?.focus(); }
+  }
+});
 document.addEventListener('input', e => { if (exf && e.target.closest?.('#expForm')) exInput(e); });
 document.addEventListener('input', e => { if (e.target.matches?.('[data-hhmm]')) maskTime(e.target); });
 document.addEventListener('change', e => { if (e.target.matches?.('[data-hhmm]')) fixTime(e.target); });
@@ -3422,6 +3741,7 @@ function openForm(sec, id, preset = {}) {
 
     if (!id) { out.createdAt = Date.now(); if (sec === 'notes') out.author = author(); if (sec === 'options') out.by = author(); }
     const oldDep = sec === 'transport' ? (it.depart || '').slice(0, 10) : '', newDep = sec === 'transport' ? (out.depart || '').slice(0, 10) : '';
+    if (sec === 'transport' && (out.number !== it.number || out.depart !== it.depart)) out.live = undefined;
     put(sec, id || uid(), out);
     if (sibIds.length) sibIds.forEach(sid => del('transport', sid));
     haptic('medium'); closeSheet(); toast(sibIds.length ? 'Брони объединены и сохранены' : 'Сохранено');
@@ -3665,11 +3985,25 @@ const isIOS = /iPhone|iPad|iPod/i.test(UA) || (navigator.platform === 'MacIntel'
 const inAppWeb = !inTG && isAndroid && /; wv\)/.test(UA); // встроенный браузер какого-то приложения: скачивания там обычно нет
 let fv = null, pdfLib = null;
 function loadPdfJs() {
-  return pdfLib ||= new Promise((ok, no) => {
-    const sc = document.createElement('script'); sc.src = PDFJS_FILES[0];
-    sc.onload = () => { const l = window.pdfjsLib; if (!l) { pdfLib = null; return no(new Error('pdfjs')); } l.GlobalWorkerOptions.workerSrc = PDFJS_FILES[1]; ok(l); };
-    sc.onerror = () => { sc.remove(); pdfLib = null; no(new Error('network')); };
-    document.head.append(sc);
+  return pdfLib ||= new Promise(async (ok, no) => {
+    const runScript = (src, workerSrc, fallback) => {
+      const sc = document.createElement('script'); sc.src = src;
+      sc.onload = () => { const l = window.pdfjsLib; if (!l) { pdfLib = null; return no(new Error('pdfjs')); } l.GlobalWorkerOptions.workerSrc = workerSrc; ok(l); };
+      sc.onerror = () => { sc.remove(); if (fallback) fallback(); else { pdfLib = null; no(new Error('network')); } };
+      document.head.append(sc);
+    };
+    const fromCache = async () => {
+      try {
+        const libC = await caches.open('lib');
+        const r0 = await libC.match(PDFJS_FILES[0], { ignoreVary: true });
+        const r1 = await libC.match(PDFJS_FILES[1], { ignoreVary: true });
+        if (!r0 || r0.type === 'opaque') { pdfLib = null; return no(new Error('network')); }
+        const u0 = URL.createObjectURL(new Blob([await r0.text()], { type: 'application/javascript' }));
+        const u1 = r1 && r1.type !== 'opaque' ? URL.createObjectURL(new Blob([await r1.text()], { type: 'application/javascript' })) : PDFJS_FILES[1];
+        runScript(u0, u1, null);
+      } catch { pdfLib = null; no(new Error('network')); }
+    };
+    runScript(PDFJS_FILES[0], PDFJS_FILES[1], fromCache);
   });
 }
 function dataBytes(d) { const bin = atob(d.slice(d.indexOf(',') + 1)), u = new Uint8Array(bin.length); for (let k = 0; k < bin.length; k++) u[k] = bin.charCodeAt(k); return u; }
@@ -4130,8 +4464,18 @@ $('#fab').onclick = () => {
   addMenu();
 };
 
+$('#sync').onclick = async () => {
+  const entries = allFileEntries(), have = await fileCacheKeys();
+  const saved = entries.filter(([id]) => have.has(id)).length;
+  if (!entries.length) return toast(online ? 'Онлайн · данные сохранены в телефоне' : 'Офлайн · показана копия из телефона');
+  toast(`Офлайн-кэш: ${saved} из ${entries.length} файлов готовы${saved < entries.length && online ? ' (догружаю…)' : ''}`, 2400);
+  if (saved < entries.length && online) prefetchFiles();
+};
 initStore();
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => setAppIdentity(data.meta?.title || 'Поездка', true));
+}
 </script>
 </body>
 </html>

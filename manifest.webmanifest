@@ -1,7 +1,6 @@
 {
   "name": "Путеводитель для поездки",
   "short_name": "Поездка",
-  "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "background_color": "#121117",
