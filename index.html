@@ -1461,7 +1461,7 @@ function flightLiveHtml(t) {
   if (st === 'cancelled') { cls = 'live-bad'; txt = '❌ Рейс отменён'; }
   else if (st === 'diverted') { cls = 'live-bad'; txt = '⚠️ Рейс перенаправлен'; }
   else if (st === 'landed') { cls = 'live-info'; txt = '🛬 Приземлился' + (arrT ? ` в ${arrT}` : ''); }
-  else if (st === 'en-route') { cls = dl >= 15 ? 'live-warn' : 'live-info'; txt = '🛫 В полёте' + (dl >= 15 ? ` · задержка +${dl} мин` : '') + (arrT ? ` · прилёт ${arrT}` : ''); }
+  else if (st === 'en-route' || st === 'active') { cls = dl >= 15 ? 'live-warn' : 'live-info'; txt = '🛫 В полёте' + (dl >= 15 ? ` · задержка +${dl} мин` : '') + (arrT ? ` · прилёт ${arrT}` : ''); }
   else if (dl >= 10) { cls = 'live-warn'; txt = `⚠️ Задержка +${dl} мин` + (depT ? ` · вылет в ${depT}` : ''); }
   else { cls = 'live-ok'; txt = '✅ По расписанию'; }
   if (gate && st !== 'landed' && st !== 'cancelled') txt += ` · ${gate}`;

@@ -951,7 +951,7 @@ function liveShortTxt(lv) {
   if (st === 'cancelled') t = '❌ отменён';
   else if (st === 'diverted') t = '⚠️ перенаправлен';
   else if (st === 'landed') t = '🛬 приземлился' + (arrT ? ' ' + arrT : '');
-  else if (st === 'en-route') t = '🛫 в полёте' + (dl >= 15 ? ' (+' + dl + ' мин)' : '');
+  else if (st === 'en-route' || st === 'active') t = '🛫 в полёте' + (dl >= 15 ? ' (+' + dl + ' мин)' : '');
   else if (dl >= 10) t = '⚠️ задержка +' + dl + ' мин' + (depT ? ' (вылет ' + depT + ')' : '');
   else if (gate) t = '✅ по расписанию';
   if (gate && st !== 'landed' && st !== 'cancelled') t += (t ? ' · ' : '') + gate;
@@ -991,11 +991,22 @@ function checkFlights(trip, d, st, z, now, forceCmd) {
       if (!nextCheck || due < nextCheck) nextCheck = due;
       continue;
     }
+    const cache = CacheService.getScriptCache(), missKey = 'almiss:' + iata + ':' + date;
+    if (!forceCmd && cache.get(missKey)) {
+      const due = now + 30 * 60000;
+      if (!nextCheck || due < nextCheck) nextCheck = due;
+      continue;
+    }
     if (!Object.prototype.hasOwnProperty.call(fetched, iata)) fetched[iata] = fetchAirlabsFlight(iata, key);
     const res = fetched[iata];
     if (!res) continue;
-    const resDay = String(res.dep_time || res.dep_estimated || '').slice(0, 10);
-    if (resDay && resDay !== date && resDay !== dayAdd(date, 1) && resDay !== dayAdd(date, -1)) continue;
+    const resDay = String(res.dep_time || '').slice(0, 10);
+    if (!resDay || resDay !== date) {
+      if (!forceCmd) cache.put(missKey, '1', 1800);
+      const due = now + 30 * 60000;
+      if (!nextCheck || due < nextCheck) nextCheck = due;
+      continue;
+    }
     const nextLive = {
       status: String(res.status || 'scheduled'),
       delay: Math.max(0, Number(res.dep_delayed != null ? res.dep_delayed : res.delayed) || 0),
