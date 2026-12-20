@@ -992,7 +992,7 @@ function flightPollInterval(diffMs, eco, forceCmd) {
   if (forceCmd) return 10 * 60000;                      // /flights: кэш 10 мин от повторных кликов в чате
   if (eco) return diffMs <= 6 * 3600000 ? 45 * 60000 : 0; // авто-эконом после 850/1000: только ≤ 6 ч раз в 45 мин
   if (diffMs > 12 * 3600000) return 4 * 3600000;        // 12..24 ч до вылета: раз в 4 часа
-  if (diffMs > 4 * 3600000) return 2 * 3600000;         // 4..12 ч (день вылета): раз в 2 часа
+  if (diffMs > 4 * 3600000) return 3 * 3600000;         // 4..12 ч (день вылета): раз в 3 часа
   if (diffMs > 1 * 3600000) return 30 * 60000;          // 1..4 ч (дорога и регистрация): раз в 30 мин
   return 20 * 60000;                                    // < 1 ч / задержка у гейта: раз в 20 мин
 }
@@ -1028,7 +1028,7 @@ function checkFlights(trip, d, st, z, now, forceCmd) {
       continue;
     }
     const cache = CacheService.getScriptCache(), missKey = 'almiss:' + iata + ':' + date;
-    const missTtl = diff > 6 * 3600000 ? 7200 : 2700; // если рейс ещё не на табло: ждём 2 ч (если >6ч) или 45 мин
+    const missTtl = diff > 12 * 3600000 ? 14400 : (diff > 6 * 3600000 ? 7200 : 2700); // если рейс ещё не на табло: ждём 4ч / 2ч / 45м
     if (!forceCmd && cache.get(missKey)) {
       const due = now + Math.min(minInt, missTtl * 1000);
       if (!nextCheck || due < nextCheck) nextCheck = due;
