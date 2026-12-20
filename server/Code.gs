@@ -31,7 +31,8 @@ function doPost(e) {
 // Проверка, что всё настроено: открыть адрес веб-приложения в браузере.
 function doGet() {
   const token = getToken();
-  const res = { ok: true, token: !!token, airlabs: !!getAirlabsKey(), selftest: selfTest(), bot: null };
+  const q = airlabsQuotaGet();
+  const res = { ok: true, token: !!token, airlabs: !!getAirlabsKey(), airlabsUsed: q.n, airlabsLimit: 1000, selftest: selfTest(), bot: null };
   const last = Number(PropertiesService.getScriptProperties().getProperty('tick')) || 0;
   res.tickMinAgo = last ? Math.round((Date.now() - last) / 60000) : null; // сколько минут назад сработала проверка напоминаний
   if (token) {
@@ -957,18 +958,49 @@ function liveShortTxt(lv) {
   if (gate && st !== 'landed' && st !== 'cancelled') t += (t ? ' · ' : '') + gate;
   return t;
 }
-function fetchAirlabsFlight(iata, key) {
+function airlabsMonthKey() { return Utilities.formatDate(new Date(), 'UTC', 'yyyy-MM'); }
+function airlabsQuotaGet() {
+  const ym = airlabsMonthKey(), raw = props().getProperty('al_quota') || '';
+  const p = raw.split(':');
+  return p[0] === ym ? { ym: ym, n: Number(p[1]) || 0 } : { ym: ym, n: 0 };
+}
+function airlabsQuotaBump() {
+  const q = airlabsQuotaGet();
+  q.n += 1;
+  props().setProperty('al_quota', q.ym + ':' + q.n);
+  return q.n;
+}
+function fetchAirlabsFlight(iata, key, cacheSec) {
+  const cache = CacheService.getScriptCache(), cKey = 'alres:' + iata;
+  const hit = cache.get(cKey);
+  if (hit) { try { return JSON.parse(hit); } catch (err) {} }
+  const q = airlabsQuotaGet();
+  if (q.n >= 980) return null; // жёсткий предохранитель, чтобы не словить бан по лимиту
   try {
+    airlabsQuotaBump();
     const r = UrlFetchApp.fetch('https://airlabs.co/api/v9/flight?flight_iata=' + encodeURIComponent(iata) + '&api_key=' + encodeURIComponent(key), { muteHttpExceptions: true });
     if (r.getResponseCode() !== 200) return null;
     const j = JSON.parse(r.getContentText());
-    return j && j.response && j.response.flight_iata ? j.response : null;
+    const data = j && j.response && j.response.flight_iata ? j.response : null;
+    if (data) cache.put(cKey, JSON.stringify(data), cacheSec || 900);
+    return data;
   } catch (err) { return null; }
+}
+// Адаптивный интервал проверки (мс) в зависимости от времени до вылета и остатка месячной квоты:
+// ~14-16 запросов на 1 рейс → 50 рейсов (10 компаний × 5 рейсов) укладываются в ~750 из 1000 запросов/мес.
+function flightPollInterval(diffMs, eco, forceCmd) {
+  if (forceCmd) return 10 * 60000;                      // /flights: кэш 10 мин от повторных кликов в чате
+  if (eco) return diffMs <= 6 * 3600000 ? 45 * 60000 : 0; // авто-эконом после 850/1000: только ≤ 6 ч раз в 45 мин
+  if (diffMs > 12 * 3600000) return 4 * 3600000;        // 12..24 ч до вылета: раз в 4 часа
+  if (diffMs > 4 * 3600000) return 2 * 3600000;         // 4..12 ч (день вылета): раз в 2 часа
+  if (diffMs > 1 * 3600000) return 30 * 60000;          // 1..4 ч (дорога и регистрация): раз в 30 мин
+  return 20 * 60000;                                    // < 1 ч / задержка у гейта: раз в 20 мин
 }
 function checkFlights(trip, d, st, z, now, forceCmd) {
   const key = getAirlabsKey();
   if (!key) return null;
-  const winAfter = (forceCmd ? 36 : 18) * 3600000, winBefore = 3 * 3600000;
+  const q = airlabsQuotaGet(), eco = q.n >= 850;
+  const winAfter = (forceCmd ? 36 : (eco ? 6 : 24)) * 3600000;
   const fetched = {}, alerted = {};
   let nextCheck = null;
   const trKeys = Object.keys(d.transport || {});
@@ -981,29 +1013,34 @@ function checkFlights(trip, d, st, z, now, forceCmd) {
     const tz = z.of(t.from, date);
     const depMs = localToUtc(date + 'T' + (time || '12:00'), tz);
     if (isNaN(depMs)) continue;
-    const diff = depMs - now;
-    if (diff < -winBefore || diff > winAfter) continue;
     const prev = t.live || {};
-    if ((prev.status === 'landed' || prev.status === 'cancelled') && prev.at && now - prev.at > 2 * 3600000) continue;
-    const minInt = forceCmd ? 5 * 60000 : (diff <= 6 * 3600000 ? 15 * 60000 : 60 * 60000);
+    const estMs = prev.depEst ? localToUtc(prev.depEst, tz) : depMs;
+    const refDep = !isNaN(estMs) && estMs > depMs ? estMs : depMs; // если задержан — следим до нового времени вылета
+    const diff = refDep - now;
+    if (diff < -2 * 3600000 || diff > winAfter) continue;
+    // уже вылетел / приземлился / отменён — больше квоту не тратим
+    if (!forceCmd && (prev.status === 'landed' || prev.status === 'cancelled' || prev.status === 'en-route' || prev.status === 'active')) continue;
+    const minInt = flightPollInterval(diff, eco, forceCmd);
+    if (!minInt) continue;
     if (prev.at && now - prev.at < minInt) {
       const due = prev.at + minInt;
       if (!nextCheck || due < nextCheck) nextCheck = due;
       continue;
     }
     const cache = CacheService.getScriptCache(), missKey = 'almiss:' + iata + ':' + date;
+    const missTtl = diff > 6 * 3600000 ? 7200 : 2700; // если рейс ещё не на табло: ждём 2 ч (если >6ч) или 45 мин
     if (!forceCmd && cache.get(missKey)) {
-      const due = now + 30 * 60000;
+      const due = now + Math.min(minInt, missTtl * 1000);
       if (!nextCheck || due < nextCheck) nextCheck = due;
       continue;
     }
-    if (!Object.prototype.hasOwnProperty.call(fetched, iata)) fetched[iata] = fetchAirlabsFlight(iata, key);
+    if (!Object.prototype.hasOwnProperty.call(fetched, iata)) fetched[iata] = fetchAirlabsFlight(iata, key, forceCmd ? 600 : 900);
     const res = fetched[iata];
     if (!res) continue;
     const resDay = String(res.dep_time || '').slice(0, 10);
     if (!resDay || resDay !== date) {
-      if (!forceCmd) cache.put(missKey, '1', 1800);
-      const due = now + 30 * 60000;
+      if (!forceCmd) cache.put(missKey, '1', missTtl);
+      const due = now + missTtl * 1000;
       if (!nextCheck || due < nextCheck) nextCheck = due;
       continue;
     }
@@ -1024,8 +1061,10 @@ function checkFlights(trip, d, st, z, now, forceCmd) {
       });
     } catch (err) {}
     t.live = nextLive;
-    const due = now + (diff <= 6 * 3600000 ? 15 * 60000 : 60 * 60000);
-    if (!nextCheck || due < nextCheck) nextCheck = due;
+    if (nextLive.status === 'scheduled') {
+      const due = now + minInt;
+      if (!nextCheck || due < nextCheck) nextCheck = due;
+    }
 
     if (!st || forceCmd) continue;
     const aKey = iata + '|' + date;
@@ -1096,7 +1135,7 @@ function flightsStatusText(trip, d, z) {
     } else if (!iata) {
       lines.push('   <i>Укажи номер рейса (например DV-833), чтобы отслеживать задержки</i>');
     } else {
-      lines.push('   🕒 Обновится автоматически за 18 ч до вылета');
+      lines.push('   🕒 Обновится автоматически за 24 ч до вылета');
     }
   });
   return lines.join('\n');
