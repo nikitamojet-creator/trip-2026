@@ -1370,15 +1370,25 @@ function mergeLegs(legs) {
   for (const t of legs) {
     const k = legKey(t) || t.id;
     const ex = m.get(k);
-    if (!ex) { m.set(k, { ...t, recs: [t], pnrs: { ...(t.pnrs || {}) } }); continue; }
+    if (!ex) { m.set(k, { ...t, recs: [t], pnrs: { ...(t.pnrs || {}) }, files: { ...(t.files || {}) } }); continue; }
     ex.recs.push(t);
     ex.who = (!ex.who?.length || !t.who?.length) ? [] : [...new Set([...ex.who, ...t.who])];
     if (ex.status === 'todo' && t.status !== 'todo') ex.status = t.status;
+    if ((t.from || '').length > (ex.from || '').length) ex.from = t.from;
+    if ((t.to || '').length > (ex.to || '').length) ex.to = t.to;
+    ['arrive', 'carrier', 'link', 'price', 'seats', 'live'].forEach(f => { if (!ex[f] && t[f]) ex[f] = t[f]; });
+    if (t.notes && !(ex.notes || '').includes(t.notes)) ex.notes = [ex.notes, t.notes].filter(Boolean).join('\n');
     ex.files = { ...(ex.files || {}), ...(t.files || {}) };
     if (t.pnrs) Object.assign(ex.pnrs, t.pnrs);
     if (t.confirmation && t.who?.length) t.who.forEach(p => { if (!ex.pnrs[p]) ex.pnrs[p] = t.confirmation; });
+    else if (t.confirmation && !ex.confirmation) ex.confirmation = t.confirmation;
   }
-  return [...m.values()].map(x => { const mine = me && x.recs.find(r => r.who?.includes(me)); if (mine) { x.id = mine.id; x.confirmation = mine.confirmation || x.confirmation; } return x; });
+  return [...m.values()].map(x => {
+    const mine = me && x.recs.find(r => r.who?.includes(me));
+    if (mine) { x.id = mine.id; x.confirmation = mine.confirmation || x.confirmation; }
+    if (!Object.keys(x.files || {}).length) delete x.files;
+    return x;
+  });
 }
 function legsByStop(trs) {
   const stops = stopsSorted(), by = {}, before = [], after = [], home = [];
@@ -2706,6 +2716,30 @@ function evRow(e) {
 /* --- брони --- */
 const extA = (url, label) => url ? `<a class="chip link ext" href="${esc(url)}" target="_blank" rel="noopener">${label}</a>` : '';
 const copyChip = (v, label) => v ? `<button class="chip" data-copy="${esc(v)}">${label} <span class="code">${esc(v)}</span></button>` : '';
+function pnrChips(x) {
+  const byCode = new Map();
+  const addC = (code, who) => {
+    code = String(code || '').trim().toUpperCase();
+    if (!code) return;
+    if (!byCode.has(code)) byCode.set(code, new Set());
+    if (who) byCode.get(code).add(who);
+  };
+  const recs = x.recs || [x];
+  for (const r of recs) {
+    if (r.pnrs) Object.entries(r.pnrs).forEach(([p, c]) => addC(c, p));
+    if (r.confirmation) {
+      if (r.who?.length && recs.length > 1) r.who.forEach(p => addC(r.confirmation, p));
+      else addC(r.confirmation, '');
+    }
+  }
+  if (!byCode.size) return '';
+  if (byCode.size === 1) return copyChip([...byCode.keys()][0], 'PNR');
+  return [...byCode.entries()].map(([code, ws]) => {
+    const names = [...ws].filter(Boolean);
+    const lbl = names.length && names.length < people().length ? names.join(', ') : 'PNR';
+    return copyChip(code, lbl);
+  }).join('');
+}
 function ticketCard(x) {
   const [ic, tn] = TYPES[x.type] || TYPES.other;
   const past = (x.arrive || x.depart || '9').slice(0,10) < todayKey();
@@ -2725,7 +2759,7 @@ function ticketCard(x) {
       ${x.notes ? `<div class="pre muted" style="margin-top:8px">${linkify(x.notes)}</div>` : ''}
     </div>
     <div class="pass-bot">${avs(x.who)}<span class="meta">${[tn, x.number, x.carrier].filter(Boolean).map(esc).join(' · ')}</span><span class="grow"></span>
-      ${copyChip(myPnr(x), 'PNR')}${extA(x.link, '🎫 Билет')}${filesChips(x)}${joinChip(x)}</div>
+      ${pnrChips(x)}${extA(x.link, '🎫 Билет')}${filesChips(x)}${joinChip(x)}</div>
     ${optionsHtml('transport', x, true)}
   </div>`;
 }
@@ -2759,13 +2793,14 @@ const bookHintOff = !!ls.get('trip-bookhint');
 const bookHint = () => bookHintOff ? '' : `<div class="shint bhint"><i class="bchev"></i>Нажми на строку — под ней раскроются подробности</div>`;
 function renderBook() {
   const trs = list('transport').filter(visible).sort((a, b) => (a.depart || '9').localeCompare(b.depart || '9'));
+  const legs = mergeLegs(trs);
   const sts = list('stays').filter(visible).sort((a, b) => (a.checkin || '').localeCompare(b.checkin || ''));
   const rows = stopsSorted().length ? summaryRows() : [], today = todayKey();
-  let h = `<div class="seg"><button data-bseg="tickets" class="${bookSeg === 'tickets' ? 'on' : ''}">🎫 Билеты · ${trs.length}</button><button data-bseg="stays" class="${bookSeg === 'stays' ? 'on' : ''}">🏨 Жильё · ${sts.length}</button></div>`;
+  let h = `<div class="seg"><button data-bseg="tickets" class="${bookSeg === 'tickets' ? 'on' : ''}">🎫 Билеты · ${legs.length}</button><button data-bseg="stays" class="${bookSeg === 'stays' ? 'on' : ''}">🏨 Жильё · ${sts.length}</button></div>`;
   const tag = (cls, t) => `<span class="btag ${cls}">${t}</span>`;
   if (bookSeg === 'tickets') {
-    // один рейс у нескольких людей показываем одной строкой; переезды из маршрута без билета стоят тут же по датам
-    const legs = mergeLegs(trs), gaps = rows.filter(r => (r.kind === 'move' || r.kind === 'home') && !r.legs.length && r.from && r.from !== 'Старт');
+    // один рейс у нескольких людей показываем одной строкой и одной объединённой карточкой; переезды из маршрута без билета стоят тут же по датам
+    const gaps = rows.filter(r => (r.kind === 'move' || r.kind === 'home') && !r.legs.length && r.from && r.from !== 'Старт');
     const items = [...legs.map(x => ({ d: (x.depart || '9').slice(0, 10), o: 1, x })), ...gaps.map(r => ({ d: r.date || '9', o: 0, r }))].sort((a, b) => a.d.localeCompare(b.d) || a.o - b.o);
     const ok = legs.filter(x => x.status !== 'todo').length;
     if (!items.length) h += `<div class="empty"><b>🎫</b>${view === 'mine' && me ? 'У тебя пока нет билетов' : 'Билетов пока нет'}<br><br><button class="chip link" data-bookadd>＋ Билет</button></div>`;
@@ -2778,7 +2813,7 @@ function renderBook() {
         h += `<div class="brow ${open ? 'open' : ''} ${past ? 'past' : ''}" data-brow="${k}"><span class="sd">${dm((x.depart || '').slice(0, 10)) || '—'}${fmtT(x.depart) ? `<small>${fmtT(x.depart)}</small>` : ''}</span>
           <span class="sn">${(TYPES[x.type] || TYPES.other)[0]} ${esc(cityOfPt(x.from))} → ${esc(cityOfPt(x.to))}</span>
           <span>${x.who?.length ? `<span class="spp">${x.who.slice(0, 5).map(av).join('')}</span>` : '<span class="ball">все</span>'}</span>${x.status === 'todo' ? tag('no', 'нет') : tag('on', 'есть')}<i class="bchev"></i></div>`;
-        if (open) h += `<div class="bx">${(x.recs || [x]).map(ticketCard).join('')}</div>`;
+        if (open) h += `<div class="bx">${ticketCard(x)}</div>`;
       });
       h += `</div>`;
     }
@@ -3906,6 +3941,7 @@ function planClick(e, T) {
    поэтому включить их можно только из Telegram. Здесь лежит копия последнего ответа, чтобы экран открывался сразу. */
 const NKEY = 'trip-notify-' + (TRIP || 'none');
 const N_KINDS = [['go', '✈️', 'Выезды и переезды', 'рейсы, поезда, паромы, автобусы'], ['stay', '🏨', 'Жильё', 'заселение и выезд'],
+  ['plan', '📍', 'Места и планы дня', 'события по датам и куда сходить в городе'],
   ['todo', '🔎', 'Что ещё не куплено', 'за неделю и за два дня до даты'], ['edit', '✏️', 'Что изменили другие', 'сводкой, не чаще раза в полчаса']];
 const N_LEADS = [['eve', 'Накануне вечером'], ['morn', 'Утром в этот день'], ['h3', 'За 3 часа'], ['h1', 'За час']];
 const N_CUST_RE = /^(?:m(\d{1,3})|h(\d{1,2})|d(\d{1,2}))$/;
@@ -3916,7 +3952,7 @@ function nLeadLabel(k) {
   if (m[2]) return `За ${m[2]} ${plural(+m[2], 'час', 'часа', 'часов')}`;
   return `За ${m[3]} ${plural(+m[3], 'день', 'дня', 'дней')}`;
 }
-const N_DEF = { on: 0, k: ['go', 'stay', 'todo'], l: ['eve', 'h3'] };
+const N_DEF = { on: 0, k: ['go', 'stay', 'plan', 'todo'], l: ['eve', 'morn', 'h3'] };
 let nf = null;
 const nCan = () => inTG && !!CFG.sendUrl && !!CFG.firebase && !!tg.initDataUnsafe?.user?.id;
 function nLoad() { try { const x = JSON.parse(ls.get(NKEY)); return x && Array.isArray(x.k) && Array.isArray(x.l) ? x : { ...N_DEF }; } catch { return { ...N_DEF }; } }
@@ -3932,7 +3968,7 @@ function nHtml() {
   if (on) {
     if (!me && people().length) h += `<div class="nwarn">Не указано, кто ты в поездке, поэтому напомню обо всём. <a href="#" data-openme>Указать</a></div>`;
     h += `<div class="h2">О чём</div><div>${N_KINDS.map(([k, ic, t, d]) => `<button class="nrow ${x.k.includes(k) ? 'on' : ''}" data-nk="${k}"><span class="ic">${ic}</span><span class="grow"><b>${t}</b><small>${d}</small></span><span class="ck ${x.k.includes(k) ? 'on' : ''}">${x.k.includes(k) ? '✓' : ''}</span></button>`).join('')}</div>`;
-    if (x.k.includes('go') || x.k.includes('stay')) {
+    if (x.k.includes('go') || x.k.includes('stay') || x.k.includes('plan')) {
       const baseKeys = N_LEADS.map(z => z[0]);
       const cust = (x.l || []).filter(k => !baseKeys.includes(k) && N_CUST_RE.test(k));
       h += `<div class="h2">Когда</div><div class="chips nleads">${N_LEADS.map(([k, t]) => `<button class="chip ${x.l.includes(k) ? 'on' : ''}" data-nl="${k}">${t}</button>`).join('')}${cust.map(k => `<button class="chip on" data-nl="${k}" title="Нажми, чтобы убрать">${nLeadLabel(k)} ×</button>`).join('')}<button class="chip link" data-nladd>＋ Своё время</button></div>`;
@@ -3943,14 +3979,14 @@ function nHtml() {
           <select name="unit" style="width:auto;height:36px!important;padding:4px 28px 4px 10px;background-color:var(--card);font-size:14px"><option value="m">минут</option><option value="h" selected>часов</option><option value="d">дней</option></select>
           <button class="btn pri" style="padding:0 12px;height:36px;font-size:13px">Добавить</button></form>`;
       }
-      h += `<div class="hint-s" style="margin:8px 4px 0">По местному времени города: вечером в 20:00, утром в 8:00. Часы и минуты работают для билетов, где указано время; дни — в 10:00.</div>`;
+      h += `<div class="hint-s" style="margin:8px 4px 0">По местному времени города: вечером в 20:00, утром в 8:00. Часы и минуты работают для билетов и мест со временем; дни — в 10:00.</div>`;
     }
     h += `<div class="h2">Ближайшие</div><div class="nnext">${nf.next === null ? '<div class="muted">Считаю…</div>'
       : nf.next.length ? nf.next.map(r => `<div><b>${esc(r.when)}</b><span>${esc(r.text)}</span></div>`).join('')
       : `<div class="muted">${!x.k.length ? 'Выбери выше, о чём напоминать.'
-        : (x.k.includes('go') || x.k.includes('stay')) && !x.l.length && !x.k.includes('todo') ? 'Выбери выше, когда напоминать.'
+        : (x.k.includes('go') || x.k.includes('stay') || x.k.includes('plan')) && !x.l.length && !x.k.includes('todo') ? 'Выбери выше, когда напоминать.'
         : x.k.length === 1 && x.k[0] === 'edit' ? 'Сводка придёт, когда кто-то из участников что-нибудь изменит.'
-        : 'Пока напоминать не о чем. Появятся билеты и жильё с датами, и они будут здесь.'}</div>`}</div>`;
+        : 'Пока напоминать не о чем. Появятся билеты, жильё или места с датами, и они будут здесь.'}</div>`}</div>`;
   }
   if (BOT) {
     const g = nf.group;
@@ -3958,9 +3994,9 @@ function nHtml() {
     if (g) {
       const gBase = N_LEADS.map(z => z[0]), gL = g.l || ['eve', 'morn', 'h3'], gCust = gL.filter(k => !gBase.includes(k) && N_CUST_RE.test(k));
       h += `<div class="sec" style="padding:10px 12px"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px"><b class="grow">✅ ${esc(g.title || 'Чат поездки')}</b><button type="button" class="chip" style="color:var(--red)" data-goff>Отключить</button></div>
-        <div class="muted" style="font-size:12.5px;margin-bottom:8px">Команды в чате: <b>/route</b>, <b>/next</b>, <b>/today</b>, <b>/notify</b>, <b>/debts</b>, <b>/offline</b></div>
+        <div class="muted" style="font-size:12.5px;margin-bottom:8px">Команды в чате: <b>/route</b>, <b>/next</b>, <b>/flights</b>, <b>/today</b>, <b>/notify</b>, <b>/debts</b>, <b>/offline</b></div>
         ${N_KINDS.map(([k, ic, t, d]) => `<button class="nrow ${(g.k || []).includes(k) ? 'on' : ''}" data-gk="${k}"><span class="ic">${ic}</span><span class="grow"><b>${t}</b><small>${d}</small></span><span class="ck ${(g.k || []).includes(k) ? 'on' : ''}">${(g.k || []).includes(k) ? '✓' : ''}</span></button>`).join('')}
-        ${(g.k || []).includes('go') || (g.k || []).includes('stay') ? `<div class="muted" style="font-size:12px;margin:10px 2px 6px">Когда слать в чат:</div><div class="chips nleads">${N_LEADS.map(([k, t]) => `<button class="chip ${gL.includes(k) ? 'on' : ''}" data-gl="${k}">${t}</button>`).join('')}${gCust.map(k => `<button class="chip on" data-gl="${k}">${nLeadLabel(k)} ×</button>`).join('')}</div>` : ''}</div>`;
+        ${(g.k || []).includes('go') || (g.k || []).includes('stay') || (g.k || []).includes('plan') ? `<div class="muted" style="font-size:12px;margin:10px 2px 6px">Когда слать в чат:</div><div class="chips nleads">${N_LEADS.map(([k, t]) => `<button class="chip ${gL.includes(k) ? 'on' : ''}" data-gl="${k}">${t}</button>`).join('')}${gCust.map(k => `<button class="chip on" data-gl="${k}">${nLeadLabel(k)} ×</button>`).join('')}</div>` : ''}</div>`;
     } else {
       h += `<div class="sec" style="padding:10px 12px"><div class="muted" style="font-size:13px;margin-bottom:10px">Добавь бота в общий чат друзей — туда будут приходить общие напоминания о вылетах и жилье, и заработают команды <b>/next</b>, <b>/today</b>, <b>/debts</b>.</div>
         <div class="actions" style="margin:0"><a class="btn pri ext" style="text-align:center" href="https://t.me/${esc(BOT)}?startgroup=connect_${esc(TRIP)}" target="_blank" rel="noopener">➕ Добавить в чат</a><button type="button" class="btn" data-copy="/connect ${esc(TRIP)}">📋 /connect</button></div>

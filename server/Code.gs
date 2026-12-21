@@ -345,8 +345,40 @@ function upcomingEvents(d, name, z, onlyToday, limit) {
       }
     }
   });
+  Object.keys(d.places || {}).forEach(function (id) {
+    const p = d.places[id]; if (!p || p.done || !p.day || !/^\d{4}-\d\d-\d\d$/.test(String(p.day))) return;
+    if (onlyToday ? p.day !== todayIso : p.day < todayIso) return;
+    const who = stopWho(d, p.city, p.day);
+    if (who && !mine({ who: who })) return;
+    const tm = /^\d\d:\d\d$/.test(String(p.time || '')) ? String(p.time) : '';
+    const at = localToUtc(p.day + 'T' + (tm || '23:59'), z.of(p.city, p.day));
+    if (!onlyToday && at < now - 1800000) return;
+    const ic = PCAT[p.cat] || '📍';
+    evs.push({ day: p.day, time: tm, at: at, rank: 2, text: '• <code>' + dayTxt(p.day) + (tm ? ' ' + tm : '') + '</code> · ' + ic + ' <b>' + escH(p.name) + '</b>' + (p.city ? ' <i>(' + escH(p.city) + ')</i>' : '') });
+  });
+  Object.keys(d.plans || {}).forEach(function (id) {
+    const p = d.plans[id]; if (!p || !p.day || !/^\d{4}-\d\d-\d\d$/.test(String(p.day))) return;
+    if (onlyToday ? p.day !== todayIso : p.day < todayIso) return;
+    const tm = /^\d\d:\d\d$/.test(String(p.time || '')) ? String(p.time) : '';
+    const at = localToUtc(p.day + 'T' + (tm || '23:59'), z.of('', p.day));
+    if (!onlyToday && at < now - 1800000) return;
+    const ic = PKIND_IC[p.kind] || '🎯';
+    const txt = p.text || p.link || '';
+    if (!txt) return;
+    evs.push({ day: p.day, time: tm, at: at, rank: 2, text: '• <code>' + dayTxt(p.day) + (tm ? ' ' + tm : '') + '</code> · ' + ic + ' ' + escH(String(txt).slice(0, 90)) });
+  });
   evs.sort(function (a, b) { return a.day.localeCompare(b.day) || (a.time || '99:99').localeCompare(b.time || '99:99') || a.rank - b.rank; });
-  return { todayIso: todayIso, items: evs.slice(0, limit || 5) };
+  let ideasCity = '', ideas = [];
+  if (onlyToday) {
+    const stToday = Object.keys(d.stops || {}).map(function (k) { return d.stops[k]; })
+      .filter(function (s) { return s && s.city && mine(s) && s.from && s.from <= todayIso && (!s.to || todayIso <= s.to); }).pop();
+    if (stToday) {
+      ideasCity = stToday.city;
+      ideas = Object.keys(d.places || {}).map(function (k) { return d.places[k]; })
+        .filter(function (p) { return p && !p.done && !p.day && norm(p.city) === norm(ideasCity); }).slice(0, 5);
+    }
+  }
+  return { todayIso: todayIso, items: evs.slice(0, limit || 5), ideasCity: ideasCity, ideas: ideas };
 }
 function plur(n, a, b, c) { const m = n % 100, k = n % 10; return m >= 11 && m <= 19 ? c : k === 1 ? a : k >= 2 && k <= 4 ? b : c; }
 function routeText(d, name, showAll) {
@@ -474,16 +506,19 @@ function handleCmd(cmd, chat, trip, sub, isGroup, arg) {
     reply(txt, '', true); return;
   }
   if (cmd === 'notify') {
-    const effSub = isGroup ? { n: '', k: (sub && sub.k) || ['go', 'stay', 'todo'], l: (sub && sub.l) || ['eve', 'morn', 'h3'] } : sub;
+    const effSub = isGroup ? { n: '', k: effKinds(sub || { k: ['go', 'stay', 'plan', 'todo'] }), l: (sub && sub.l) || ['eve', 'morn', 'h3'] } : Object.assign({}, sub, { k: effKinds(sub) });
     const txt = notifyPreviewText(d, effSub, z); z.flush();
     reply(txt, '', true); return;
   }
   if (cmd === 'next' || cmd === 'today') {
-    const isToday = cmd === 'today', res = upcomingEvents(d, isGroup ? '' : (sub && sub.n) || '', z, isToday, isToday ? 10 : 6); z.flush();
+    const isToday = cmd === 'today', res = upcomingEvents(d, isGroup ? '' : (sub && sub.n) || '', z, isToday, isToday ? 12 : 6); z.flush();
     const head = isToday ? '📅 <b>Сегодня (' + dayTxt(res.todayIso) + ')</b> · ' + escH(title) : '🧭 <b>Ближайшее: ' + escH(title) + '</b>';
-    const body = res.items.length ? res.items.map(function (r) { return r.text; }).join('\n')
-      : (isToday ? 'На сегодня переездов и заселений нет.' : 'Ближайших переездов и заселений пока не найдено.');
-    reply(head + '\n\n' + body, res.items[0] ? res.items[0].day : '', true);
+    let body = res.items.length ? res.items.map(function (r) { return r.text; }).join('\n')
+      : (isToday ? 'На сегодня запланированных событий нет.' : 'Ближайших событий пока не найдено.');
+    if (isToday && res.ideas && res.ideas.length) {
+      body += '\n\n📍 <b>Куда сходить в ' + escH(res.ideasCity) + ':</b>\n' + res.ideas.map(function (p) { return '• ' + (PCAT[p.cat] || '📍') + ' ' + escH(p.name); }).join('\n');
+    }
+    reply(head + '\n\n' + body, res.items[0] ? res.items[0].day : (isToday ? res.todayIso : ''), true);
   }
 }
 function hookGroup(m) {
@@ -496,7 +531,7 @@ function hookGroup(m) {
     const d = tripData(trip);
     if (!d.meta) { tg('sendMessage', { chat_id: chat, text: 'Поездка не найдена.' }); return; }
     const st = subsLoad(trip);
-    st.g = { id: chat, title: String(m.chat.title || 'Чат поездки').slice(0, 60), k: ['go', 'stay', 'todo', 'edit'], l: ['eve', 'morn', 'h3'] };
+    st.g = { id: chat, title: String(m.chat.title || 'Чат поездки').slice(0, 60), k: ['go', 'stay', 'plan', 'todo', 'edit'], l: ['eve', 'morn', 'h3'], v: 2 };
     if (st.lg == null) st.lg = Date.now();
     st.nx = 0;
     subsSave(trip, st);
@@ -579,13 +614,20 @@ function removeHook() {
  * Раз в 10 минут срабатывает tick (триггер по времени): читает поездки, где кто-то подписан, и шлёт то, чему пришло время.
  * Время в билетах местное, поэтому для каждого события берём часовой пояс его города.
  */
-const KINDS = ['go', 'stay', 'todo', 'edit'];   // выезды; заселение и выезд из жилья; не куплено; что изменили другие
+const KINDS = ['go', 'stay', 'plan', 'todo', 'edit'];   // выезды; жильё; места и планы дня; не куплено; правки других
 const LEADS = ['eve', 'morn', 'h3', 'h1'];      // накануне в 20:00; утром в 08:00; за 3 часа; за час
 const MAX_TRIPS = 400, MAX_SUBS = 40;
 const GO = { plane: ['✈️', 'вылет'], train: ['🚆', 'поезд'], ferry: ['⛴️', 'паром'], bus: ['🚌', 'автобус'], transfer: ['🚐', 'трансфер'], other: ['🚕', 'выезд'] };
+const PCAT = { food: '🍜', sight: '🏛', beach: '🏖', nature: '🌿', cafe: '☕️', bar: '🍸', shop: '🛍', activity: '🎢', other: '📍' };
+const PKIND_IC = { do: '🎯', note: '📝', link: '🔗' };
 const LEAD_TXT = { eve: 'Завтра', morn: 'Сегодня', h3: 'Через 3 часа', h1: 'Через час' };
 const MON = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 const SEC_TXT = { stops: 'маршрут', stays: 'жильё', transport: 'билет', places: 'место', notes: 'заметка', todo: 'дело', options: 'вариант', meta: 'поездка', expenses: 'трата', plans: 'план дня' };
+function effKinds(sub) {
+  const k = (sub && Array.isArray(sub.k)) ? sub.k.slice() : [];
+  if ((!sub || !sub.v) && k.indexOf('plan') < 0 && (k.indexOf('go') >= 0 || k.indexOf('stay') >= 0)) k.push('plan');
+  return k;
+}
 
 function props() { return PropertiesService.getScriptProperties(); }
 function subsLoad(trip) { try { return JSON.parse(props().getProperty('n:' + trip)) || { u: {} }; } catch (err) { return { u: {} }; } }
@@ -604,11 +646,11 @@ function whoIs(req) {
 
 // Данные поездки, нужные для напоминаний (без файлов и прочего).
 function tripData(trip) {
-  const secs = ['meta', 'stops', 'transport', 'stays'];
+  const secs = ['meta', 'stops', 'transport', 'stays', 'places', 'plans'];
   const rs = UrlFetchApp.fetchAll(secs.map(function (x) { return { url: DB + '/trips/' + trip + '/' + x + '.json', muteHttpExceptions: true }; }));
   const d = {};
   secs.forEach(function (x, i) { d[x] = rs[i].getResponseCode() === 200 ? JSON.parse(rs[i].getContentText()) : null; });
-  ['stops', 'transport', 'stays'].forEach(function (x) { d[x] = d[x] || {}; });
+  ['stops', 'transport', 'stays', 'places', 'plans'].forEach(function (x) { d[x] = d[x] || {}; });
   return d;
 }
 
@@ -743,6 +785,94 @@ function remindersFor(d, sub, zone) {
       add('in|' + id + '|' + lead, localToUtc(dayAdd(x.checkin, -n) + 'T10:00', tz), tz, '🏨 Через ' + n + ' ' + plur(n, 'день', 'дня', 'дней') + ' заселение: ' + name + where + more, 3, x.checkin);
     });
   });
+  // Места по датам, планы дня и подсказки «куда сходить в городе»
+  if (effKinds(sub).indexOf('plan') >= 0) {
+    const byDay = {}, byCity = {}, introDays = {};
+    const myStops = Object.keys(d.stops || {}).map(function (sid) { return d.stops[sid]; })
+      .filter(function (s) { return s && s.city && mine(s); })
+      .sort(function (a, b) { return String(a.from || '').localeCompare(String(b.from || '')); });
+    const cityOnDay = function (day) {
+      const hit = myStops.filter(function (s) { return s.from && s.from <= day && (!s.to || day <= s.to); }).pop();
+      return hit ? hit.city : '';
+    };
+    Object.keys(d.places || {}).forEach(function (id) {
+      const p = d.places[id]; if (!p || p.done || !p.name) return;
+      const ic = PCAT[p.cat] || '📍';
+      if (p.day && /^\d{4}-\d\d-\d\d$/.test(String(p.day))) {
+        const who = stopWho(d, p.city, p.day);
+        if (who && !mine({ who: who })) return;
+        const tm = /^\d\d:\d\d$/.test(String(p.time || '')) ? String(p.time) : '';
+        (byDay[p.day] = byDay[p.day] || []).push({ id: 'p:' + id, ic: ic, title: p.name, city: p.city || '', time: tm, note: p.notes || '', link: p.link || '' });
+      } else if (p.city) {
+        const ck = norm(p.city);
+        (byCity[ck] = byCity[ck] || []).push({ ic: ic, title: p.name });
+      }
+    });
+    Object.keys(d.plans || {}).forEach(function (id) {
+      const p = d.plans[id]; if (!p || !p.day || !/^\d{4}-\d\d-\d\d$/.test(String(p.day))) return;
+      const txt = p.text || p.link || ''; if (!txt) return;
+      const tm = /^\d\d:\d\d$/.test(String(p.time || '')) ? String(p.time) : '';
+      (byDay[p.day] = byDay[p.day] || []).push({ id: 'd:' + id, ic: PKIND_IC[p.kind] || '🎯', title: String(txt).slice(0, 110), city: cityOnDay(p.day), time: tm, note: '', link: p.text && p.link ? p.link : '' });
+    });
+    myStops.forEach(function (s) {
+      if (!s.from || !/^\d{4}-\d\d-\d\d$/.test(String(s.from))) return;
+      const ck = norm(s.city);
+      if ((byCity[ck] || []).length && !introDays[s.from]) introDays[s.from] = s.city;
+    });
+    const allDays = {};
+    Object.keys(byDay).forEach(function (day) { allDays[day] = 1; });
+    Object.keys(introDays).forEach(function (day) { allDays[day] = 1; });
+    Object.keys(allDays).sort().forEach(function (day) {
+      const items = (byDay[day] || []).sort(function (a, b) { return (a.time || '99:99').localeCompare(b.time || '99:99'); });
+      const city = (items[0] && items[0].city) || introDays[day] || cityOnDay(day);
+      const ideas = city ? (byCity[norm(city)] || []).slice(0, 5) : [];
+      const tz = zone.of(city, day);
+      const where = city ? ' в ' + city : '';
+      const fmtIt = function (x) { return '• ' + (x.time ? x.time + ' · ' : '') + x.ic + ' ' + x.title; };
+      if (l.indexOf('morn') >= 0 && (items.length || (introDays[day] && ideas.length))) {
+        const lines = [];
+        if (items.length) {
+          lines.push('📍 Сегодня' + where + ' (' + dayTxt(day) + '):');
+          items.slice(0, 8).forEach(function (x) { lines.push(fmtIt(x)); });
+          if (ideas.length) {
+            lines.push('', 'Куда ещё заглянуть' + where + ':');
+            ideas.slice(0, 4).forEach(function (x) { lines.push('• ' + x.ic + ' ' + x.title); });
+          }
+        } else {
+          lines.push('📍 Места в ' + city + ' (куда заглянуть):');
+          ideas.forEach(function (x) { lines.push('• ' + x.ic + ' ' + x.title); });
+        }
+        add('plan|' + day + '|morn', localToUtc(day + 'T08:00', tz), tz, lines.join('\n'), 5, day);
+      }
+      if (l.indexOf('eve') >= 0 && items.length) {
+        const lines = ['📍 Завтра' + where + ' (' + dayTxt(day) + '):'];
+        items.slice(0, 8).forEach(function (x) { lines.push(fmtIt(x)); });
+        add('plan|' + day + '|eve', localToUtc(dayAdd(day, -1) + 'T20:00', tz), tz, lines.join('\n'), 5, day);
+      }
+      l.forEach(function (lead) {
+        const dm = /^d(\d{1,2})$/.exec(lead);
+        if (dm && items.length) {
+          const n = Number(dm[1]);
+          add('plan|' + day + '|' + lead, localToUtc(dayAdd(day, -n) + 'T10:00', tz), tz,
+            '📍 Через ' + n + ' ' + plur(n, 'день', 'дня', 'дней') + where + ' (' + dayTxt(day) + '): ' + items[0].ic + ' ' + items[0].title + (items.length > 1 ? ' и ещё ' + (items.length - 1) : ''), 5, day);
+          return;
+        }
+        const cm = /^(m|h)(\d{1,3})$/.exec(lead);
+        if (!cm) return;
+        const n = Number(cm[2]);
+        const lbl = LEAD_TXT[lead] || (cm[1] === 'm' ? 'Через ' + n + ' мин' : 'Через ' + n + ' ' + plur(n, 'час', 'часа', 'часов'));
+        items.forEach(function (x) {
+          if (!x.time) return;
+          const evMs = localToUtc(day + 'T' + x.time, tz);
+          const at = cm[1] === 'm' ? evMs - n * 60000 : evMs - n * 3600000;
+          const lines = [x.ic + ' ' + lbl + ' (' + x.time + '): ' + x.title + (x.city ? ' · ' + x.city : '')];
+          if (x.note) lines.push(String(x.note).slice(0, 140));
+          if (x.link) lines.push(x.link);
+          add('pev|' + x.id + '|' + lead, at, tz, lines.join('\n'), 2, day);
+        });
+      });
+    });
+  }
   out.sort(function (a, b) { return a.at - b.at || a.rank - b.rank; });
   return out;
 }
@@ -779,18 +909,19 @@ function cleanLeads(arr) {
 }
 function cleanSub(x) {
   x = x || {};
-  return { on: 1, n: String(x.n || '').slice(0, 40), k: KINDS.filter(function (v) { return (x.k || []).indexOf(v) >= 0; }), l: cleanLeads(x.l) };
+  return { on: 1, v: 2, n: String(x.n || '').slice(0, 40), k: KINDS.filter(function (v) { return (x.k || []).indexOf(v) >= 0; }), l: cleanLeads(x.l) };
 }
 
 /* --- запросы из приложения --- */
 function notifyGet(req) {
   const w = whoIs(req); if (w.error) return { ok: false, error: w.error };
   const st = subsLoad(req.t), sub = st.u[w.id];
-  const group = st.g ? { title: st.g.title || 'Чат поездки', k: st.g.k || [], l: st.g.l || [] } : null;
+  const group = st.g ? { title: st.g.title || 'Чат поездки', k: effKinds(st.g), l: st.g.l || [] } : null;
   if (!sub) return { ok: true, s: null, next: [], group: group };
+  const ek = effKinds(sub);
   let next = [];
-  try { const d = tripData(req.t), z = zones(d); next = nextList(remindersFor(d, sub, z), Date.now(), 4); z.flush(); } catch (err) { /* настройки отдаём и без списка */ }
-  return { ok: true, s: { on: 1, n: sub.n, k: sub.k, l: sub.l, blocked: sub.b ? 1 : 0 }, next: next, group: group };
+  try { const d = tripData(req.t), z = zones(d); next = nextList(remindersFor(d, Object.assign({}, sub, { k: ek }), z), Date.now(), 4); z.flush(); } catch (err) { /* настройки отдаём и без списка */ }
+  return { ok: true, s: { on: 1, n: sub.n, k: ek, l: sub.l, blocked: sub.b ? 1 : 0 }, next: next, group: group };
 }
 function groupSet(req) {
   const w = whoIs(req); if (w.error) return { ok: false, error: w.error };
@@ -804,6 +935,7 @@ function groupSet(req) {
   }
   st.g.k = KINDS.filter(function (v) { return (req.k || []).indexOf(v) >= 0; });
   st.g.l = cleanLeads(req.l || st.g.l || ['eve', 'morn', 'h3']);
+  st.g.v = 2;
   st.nx = 0;
   subsSave(req.t, st);
   return { ok: true, group: { title: st.g.title || 'Чат поездки', k: st.g.k, l: st.g.l } };
@@ -873,7 +1005,7 @@ function tickTrip(trip, st, now) {
     if (due.length) say(id, due.map(function (r) { return r.text; }).join('\n\n'), 'напоминание (событий: ' + due.length + ')', due[0].day);
   });
   if (st.g && st.g.id && !st.g.b) {
-    const glist = remindersFor(d, { n: '', k: st.g.k || [], l: st.g.l || ['eve', 'morn', 'h3'] }, z);
+    const glist = remindersFor(d, { n: '', k: st.g.k || [], l: st.g.l || ['eve', 'morn', 'h3'], v: st.g.v }, z);
     const gdue = glist.filter(function (r) { return r.at > from && r.at <= now; });
     const gfut = glist.filter(function (r) { return r.at > now; });
     if (gfut.length) nextDue = Math.min(nextDue, gfut[0].at);
