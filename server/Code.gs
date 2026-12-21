@@ -942,21 +942,33 @@ function fmtAlTime(s) {
   const m = /^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d)/.exec(String(s || ''));
   return m ? m[1] + 'T' + m[2] : '';
 }
-function liveShortTxt(lv) {
+function agoRu(ms, now) {
+  const m = Math.max(0, Math.round(((now || Date.now()) - ms) / 60000));
+  if (m < 2) return 'только что';
+  if (m < 60) return m + ' мин назад';
+  const h = Math.round(m / 60);
+  if (h < 24) return h + ' ч назад';
+  return Math.round(h / 24) + ' дн назад';
+}
+function liveShortTxt(lv, tz, now) {
   if (!lv || !lv.at) return '';
   const st = lv.status || '', dl = Number(lv.delay) || 0, sh = Number(lv.shift) || 0;
   const depT = lv.depEst ? String(lv.depEst).slice(11, 16) : '';
   const arrT = lv.arrEst ? String(lv.arrEst).slice(11, 16) : '';
-  const gate = [lv.depTerm ? 'Терминал ' + lv.depTerm : '', lv.depGate ? 'гейт ' + lv.depGate : ''].filter(Boolean).join(', ');
+  const loc = [lv.depIata || '', lv.depTerm ? 'Терминал ' + lv.depTerm : '', lv.depGate ? 'гейт ' + lv.depGate : ''].filter(Boolean).join(', ');
   let t = '';
   if (st === 'cancelled') t = '❌ отменён';
   else if (st === 'diverted') t = '⚠️ перенаправлен';
-  else if (st === 'landed') t = '🛬 приземлился' + (arrT ? ' в ' + arrT : '');
+  else if (st === 'landed') t = '🛬 приземлился' + (arrT ? ' в ' + arrT : '') + (lv.arrIata ? ' (' + lv.arrIata + (lv.arrTerm ? ', Терминал ' + lv.arrTerm : '') + ')' : '');
   else if (st === 'en-route' || st === 'active') t = '🛫 в полёте' + (dl >= 15 ? ' (+' + dl + ' мин)' : '');
   else if (dl >= 10) t = '⚠️ задержка +' + dl + ' мин' + (depT ? ' (вылет ' + depT + ')' : '');
   else if (sh <= -10) t = '⚠️ перенесён раньше (' + sh + ' мин, вылет ' + depT + ')';
   else t = '✅ по расписанию';
-  if (gate && st !== 'landed' && st !== 'cancelled') t += (t ? ' · ' : '') + gate;
+  if (loc && st !== 'landed' && st !== 'cancelled') t += (t ? ' · ' : '') + loc;
+  if (tz) {
+    const updT = Utilities.formatDate(new Date(lv.at), tz, 'HH:mm');
+    t += ' · обн. ' + updT + ' (' + agoRu(lv.at, now) + ')';
+  }
   return t;
 }
 function airlabsMonthKey() { return Utilities.formatDate(new Date(), 'UTC', 'yyyy-MM'); }
@@ -1031,7 +1043,7 @@ function checkFlights(trip, d, st, z, now, forceCmd) {
     if (!minInt) continue;
     const fKey = iata + '|' + date;
     const lastTry = Math.max(Number(prev.at) || 0, Number(fc[fKey]) || 0);
-    if (lastTry && now - lastTry < minInt) {
+    if (lastTry && now - lastTry < minInt && !(forceCmd && !prev.depIata)) {
       const due = lastTry + minInt;
       if (!nextCheck || due < nextCheck) nextCheck = due;
       continue;
@@ -1060,6 +1072,8 @@ function checkFlights(trip, d, st, z, now, forceCmd) {
       shift: ticketDiff <= -10 ? ticketDiff : 0,
       depEst: alEst,
       arrEst: alArr,
+      depIata: res.dep_iata ? String(res.dep_iata).toUpperCase() : '',
+      arrIata: res.arr_iata ? String(res.arr_iata).toUpperCase() : '',
       depTerm: res.dep_terminal ? String(res.dep_terminal) : '',
       depGate: res.dep_gate ? String(res.dep_gate) : '',
       arrTerm: res.arr_terminal ? String(res.arr_terminal) : '',
@@ -1136,7 +1150,7 @@ function flightsStatusText(trip, d, z) {
     if (!isNaN(endMs) && endMs < now - 60 * 60000) return;
     const k = date + '|' + time + '|' + norm(t.from) + '|' + norm(t.to);
     if (seen[k]) return; seen[k] = 1;
-    items.push({ date: date, time: time, depMs: depMs, t: t });
+    items.push({ date: date, time: time, depMs: depMs, tz: tzFrom, t: t });
   });
   items.sort(function (a, b) { return a.date.localeCompare(b.date) || (a.time || '99:99').localeCompare(b.time || '99:99'); });
   if (!items.length) return '✈️ <b>Рейсы: ' + title + '</b>\n\nПредстоящих авиарейсов в маршруте нет.';
@@ -1144,11 +1158,13 @@ function flightsStatusText(trip, d, z) {
   let hasWaiting = false;
   items.slice(0, 5).forEach(function (x) {
     const t = x.t, lv = t.live, iata = normFlightIata(t.number);
+    const fromLbl = cityOf(t.from) + (lv && lv.depIata && String(t.from || '').indexOf(lv.depIata) < 0 ? ' (' + lv.depIata + ')' : '');
+    const toLbl = cityOf(t.to) + (lv && lv.arrIata && String(t.to || '').indexOf(lv.arrIata) < 0 ? ' (' + lv.arrIata + ')' : '');
     lines.push('');
-    lines.push('• <code>' + dayTxt(x.date) + (x.time ? ' ' + x.time : '') + '</code> <b>' + escH(cityOf(t.from)) + ' → ' + escH(cityOf(t.to)) + '</b>' + (t.number ? ' <i>(' + escH(t.number) + ')</i>' : ''));
+    lines.push('• <code>' + dayTxt(x.date) + (x.time ? ' ' + x.time : '') + '</code> <b>' + escH(fromLbl) + ' → ' + escH(toLbl) + '</b>' + (t.number ? ' <i>(' + escH(t.number) + ')</i>' : ''));
     if (t.status === 'todo') lines.push('   ⏳ Билет ещё не куплен');
     else if (lv && lv.at) {
-      const stTxt = liveShortTxt(lv) || '✅ по расписанию';
+      const stTxt = liveShortTxt(lv, x.tz, now) || '✅ по расписанию';
       lines.push('   ' + escH(stTxt));
     } else if (!hasKey) {
       lines.push('   <i>Автопроверка задержек не подключена (нет AIRLABS_KEY)</i>');

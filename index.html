@@ -1456,16 +1456,19 @@ function flightLiveHtml(t) {
   const lv = t?.live; if (!lv || !lv.at) return '';
   const st = lv.status || '', dl = +lv.delay || 0, sh = +lv.shift || 0;
   const depT = fmtT(lv.depEst), arrT = fmtT(lv.arrEst);
-  const gate = [lv.depTerm ? `Терминал ${lv.depTerm}` : '', lv.depGate ? `гейт ${lv.depGate}` : ''].filter(Boolean).join(', ');
+  const loc = [lv.depIata || '', lv.depTerm ? `Терминал ${lv.depTerm}` : '', lv.depGate ? `гейт ${lv.depGate}` : ''].filter(Boolean).join(', ');
+  const arrLoc = [lv.arrIata || '', lv.arrTerm ? `Терм. ${lv.arrTerm}` : ''].filter(Boolean).join(', ');
   let cls = 'live-ok', txt = '';
   if (st === 'cancelled') { cls = 'live-bad'; txt = '❌ Рейс отменён'; }
   else if (st === 'diverted') { cls = 'live-bad'; txt = '⚠️ Рейс перенаправлен'; }
-  else if (st === 'landed') { cls = 'live-info'; txt = '🛬 Приземлился' + (arrT ? ` в ${arrT}` : ''); }
+  else if (st === 'landed') { cls = 'live-info'; txt = '🛬 Приземлился' + (arrT ? ` в ${arrT}` : '') + (arrLoc ? ` (${arrLoc})` : ''); }
   else if (st === 'en-route' || st === 'active') { cls = dl >= 15 ? 'live-warn' : 'live-info'; txt = '🛫 В полёте' + (dl >= 15 ? ` · задержка +${dl} мин` : '') + (arrT ? ` · прилёт ${arrT}` : ''); }
   else if (dl >= 10) { cls = 'live-warn'; txt = `⚠️ Задержка +${dl} мин` + (depT ? ` · вылет в ${depT}` : ''); }
   else if (sh <= -10) { cls = 'live-warn'; txt = `⚠️ Перенесён раньше (${sh} мин)` + (depT ? ` · вылет в ${depT}` : ''); }
   else { cls = 'live-ok'; txt = '✅ По расписанию'; }
-  if (gate && st !== 'landed' && st !== 'cancelled') txt += ` · ${gate}`;
+  if (loc && st !== 'landed' && st !== 'cancelled') txt += ` · ${loc}`;
+  const upd = new Date(lv.at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  txt += ` · обн. ${upd}`;
   return `<div class="live-b ${cls}">${esc(txt)}</div>`;
 }
 
@@ -2685,13 +2688,16 @@ function ticketCard(x) {
   const [ic, tn] = TYPES[x.type] || TYPES.other;
   const past = (x.arrive || x.depart || '9').slice(0,10) < todayKey();
   const plus = x.arrive && x.depart && x.arrive.slice(0,10) > x.depart.slice(0,10);
+  const lv = x.live || {};
+  const depMeta = [lv.depIata && !String(x.from || '').includes(lv.depIata) ? lv.depIata : '', lv.depTerm ? `Терминал ${lv.depTerm}` : '', lv.depGate ? `гейт ${lv.depGate}` : ''].filter(Boolean).join(' · ');
+  const arrMeta = [lv.arrIata && !String(x.to || '').includes(lv.arrIata) ? lv.arrIata : '', lv.arrTerm ? `Терминал ${lv.arrTerm}` : ''].filter(Boolean).join(' · ');
   return `<div class="card pass tap" data-edit="transport:${x.id}" style="${past ? 'opacity:.5' : ''}">
     <div class="pass-top">
       <div class="row"><span class="muted">${fmtDW(x.depart) || 'дата не указана'}</span><span class="grow"></span>${x.status === 'todo' ? '<span class="badge warn">🔎 не куплено</span>' : '<span class="badge ok">✓ куплено</span>'}</div>
       <div class="pass-route">
-        <div class="pt"><b>${esc(fmtT(x.depart) || shortPt(x.from))}</b><span>${esc(x.from)}</span></div>
+        <div class="pt"><b>${esc(fmtT(x.depart) || shortPt(x.from))}</b><span>${esc(x.from)}${depMeta ? `<br><small style="opacity:.85;font-weight:600">${esc(depMeta)}</small>` : ''}</span></div>
         <div class="mid"><i></i>${ic}<i></i></div>
-        <div class="pt r"><b>${esc(fmtT(x.arrive) || shortPt(x.to))}${plus ? '<sup>+1</sup>' : ''}</b><span>${esc(x.to)}</span></div>
+        <div class="pt r"><b>${esc(fmtT(x.arrive) || shortPt(x.to))}${plus ? '<sup>+1</sup>' : ''}</b><span>${esc(x.to)}${arrMeta ? `<br><small style="opacity:.85;font-weight:600">${esc(arrMeta)}</small>` : ''}</span></div>
       </div>
       ${flightLiveHtml(x)}
       ${x.notes ? `<div class="pre muted" style="margin-top:8px">${linkify(x.notes)}</div>` : ''}
