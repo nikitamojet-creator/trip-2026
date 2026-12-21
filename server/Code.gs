@@ -944,17 +944,18 @@ function fmtAlTime(s) {
 }
 function liveShortTxt(lv) {
   if (!lv || !lv.at) return '';
-  const st = lv.status || '', dl = Number(lv.delay) || 0;
+  const st = lv.status || '', dl = Number(lv.delay) || 0, sh = Number(lv.shift) || 0;
   const depT = lv.depEst ? String(lv.depEst).slice(11, 16) : '';
   const arrT = lv.arrEst ? String(lv.arrEst).slice(11, 16) : '';
-  const gate = [lv.depTerm ? 'Т' + lv.depTerm : '', lv.depGate ? 'гейт ' + lv.depGate : ''].filter(Boolean).join(', ');
+  const gate = [lv.depTerm ? 'Терминал ' + lv.depTerm : '', lv.depGate ? 'гейт ' + lv.depGate : ''].filter(Boolean).join(', ');
   let t = '';
   if (st === 'cancelled') t = '❌ отменён';
   else if (st === 'diverted') t = '⚠️ перенаправлен';
-  else if (st === 'landed') t = '🛬 приземлился' + (arrT ? ' ' + arrT : '');
+  else if (st === 'landed') t = '🛬 приземлился' + (arrT ? ' в ' + arrT : '');
   else if (st === 'en-route' || st === 'active') t = '🛫 в полёте' + (dl >= 15 ? ' (+' + dl + ' мин)' : '');
   else if (dl >= 10) t = '⚠️ задержка +' + dl + ' мин' + (depT ? ' (вылет ' + depT + ')' : '');
-  else if (gate) t = '✅ по расписанию';
+  else if (sh <= -10) t = '⚠️ перенесён раньше (' + sh + ' мин, вылет ' + depT + ')';
+  else t = '✅ по расписанию';
   if (gate && st !== 'landed' && st !== 'cancelled') t += (t ? ' · ' : '') + gate;
   return t;
 }
@@ -1045,11 +1046,20 @@ function checkFlights(trip, d, st, z, now, forceCmd) {
       if (!nextCheck || due < nextCheck) nextCheck = due;
       continue;
     }
+    const alEst = fmtAlTime(res.dep_estimated || res.dep_actual || res.dep_time);
+    const alArr = fmtAlTime(res.arr_estimated || res.arr_actual || res.arr_time);
+    const apiDelay = Math.max(0, Number(res.dep_delayed != null ? res.dep_delayed : res.delayed) || 0);
+    let ticketDiff = 0;
+    if (time && alEst) {
+      const estUtc = localToUtc(alEst, tz);
+      if (!isNaN(estUtc)) ticketDiff = Math.round((estUtc - depMs) / 60000);
+    }
     const nextLive = {
       status: String(res.status || 'scheduled'),
-      delay: Math.max(0, Number(res.dep_delayed != null ? res.dep_delayed : res.delayed) || 0),
-      depEst: fmtAlTime(res.dep_estimated || res.dep_actual || res.dep_time),
-      arrEst: fmtAlTime(res.arr_estimated || res.arr_actual || res.arr_time),
+      delay: Math.max(apiDelay, ticketDiff > 0 ? ticketDiff : 0),
+      shift: ticketDiff <= -10 ? ticketDiff : 0,
+      depEst: alEst,
+      arrEst: alArr,
       depTerm: res.dep_terminal ? String(res.dep_terminal) : '',
       depGate: res.dep_gate ? String(res.dep_gate) : '',
       arrTerm: res.arr_terminal ? String(res.arr_terminal) : '',
@@ -1080,6 +1090,8 @@ function checkFlights(trip, d, st, z, now, forceCmd) {
       msgs.push('⚠️ <b>Рейс ' + escH(t.number) + ' перенаправлен</b>\n' + escH(route));
     } else if (newDelay >= 10 && (oldDelay < 10 || Math.abs(newDelay - oldDelay) >= 15)) {
       msgs.push('⚠️ <b>Задержка рейса ' + escH(t.number) + ' (+' + newDelay + ' мин)</b>\n' + escH(route) + (newDepT ? '\nНовое время вылета: <b>' + newDepT + '</b>' + (time ? ' (вместо ' + time + ')' : '') : ''));
+    } else if (nextLive.shift <= -10 && (Number(prev.shift) || 0) > -10) {
+      msgs.push('⚠️ <b>Рейс ' + escH(t.number) + ' перенесён раньше (' + nextLive.shift + ' мин)</b>\n' + escH(route) + (newDepT ? '\nНовое время вылета: <b>' + newDepT + '</b>' + (time ? ' (вместо ' + time + ')' : '') : ''));
     } else if (prev.at && oldDelay >= 15 && newDelay < 10 && nextLive.status === 'scheduled') {
       msgs.push('✅ <b>Рейс ' + escH(t.number) + ' снова по расписанию</b>\n' + escH(route) + (time ? ' · вылет в ' + time : ''));
     }
@@ -1110,19 +1122,26 @@ function flightsStatusText(trip, d, z) {
   const title = escH((d.meta && d.meta.title) || 'Поездка');
   const hasKey = !!getAirlabsKey();
   if (hasKey) checkFlights(trip, d, null, z, Date.now(), true);
-  const now = Date.now(), todayIso = Utilities.formatDate(new Date(now), z.of('', '') || 'Europe/Moscow', 'yyyy-MM-dd');
-  const seen = {}, items = [];
+  const now = Date.now(), seen = {}, items = [];
   Object.keys(d.transport || {}).forEach(function (id) {
     const t = d.transport[id]; if (!t || t.type !== 'plane' || !t.depart) return;
     const date = String(t.depart).slice(0, 10), time = String(t.depart).length > 10 ? String(t.depart).slice(11, 16) : '';
-    if (!/^\d{4}-\d\d-\d\d$/.test(date) || date < dayAdd(todayIso, -1)) return;
+    if (!/^\d{4}-\d\d-\d\d$/.test(date)) return;
+    const tzFrom = z.of(t.from, date);
+    const depMs = localToUtc(date + 'T' + (time || '23:59'), tzFrom);
+    const arrDate = t.arrive ? String(t.arrive).slice(0, 10) : '', arrTime = t.arrive && String(t.arrive).length > 10 ? String(t.arrive).slice(11, 16) : '';
+    let endMs = arrDate && /^\d{4}-\d\d-\d\d$/.test(arrDate) ? localToUtc(arrDate + 'T' + (arrTime || '23:59'), z.of(t.to, arrDate)) : (depMs + 3 * 3600000);
+    if (t.live && t.live.delay > 0) endMs += Number(t.live.delay) * 60000;
+    // Уже приземлившиеся более часа назад рейсы скрываем
+    if (!isNaN(endMs) && endMs < now - 60 * 60000) return;
     const k = date + '|' + time + '|' + norm(t.from) + '|' + norm(t.to);
     if (seen[k]) return; seen[k] = 1;
-    items.push({ date: date, time: time, t: t });
+    items.push({ date: date, time: time, depMs: depMs, t: t });
   });
   items.sort(function (a, b) { return a.date.localeCompare(b.date) || (a.time || '99:99').localeCompare(b.time || '99:99'); });
-  if (!items.length) return '✈️ <b>Рейсы: ' + title + '</b>\n\nБлижайших авиарейсов в маршруте нет.';
+  if (!items.length) return '✈️ <b>Рейсы: ' + title + '</b>\n\nПредстоящих авиарейсов в маршруте нет.';
   const lines = ['✈️ <b>Статус рейсов: ' + title + '</b>'];
+  let hasWaiting = false;
   items.slice(0, 5).forEach(function (x) {
     const t = x.t, lv = t.live, iata = normFlightIata(t.number);
     lines.push('');
@@ -1136,9 +1155,13 @@ function flightsStatusText(trip, d, z) {
     } else if (!iata) {
       lines.push('   <i>Укажи номер рейса (например DV-833), чтобы отслеживать задержки</i>');
     } else {
-      lines.push('   🕒 Обновится автоматически (за 5 дн — раз в сутки, в день вылета — чаще)');
+      hasWaiting = true;
+      const hrs = !isNaN(x.depMs) ? Math.round((x.depMs - now) / 3600000) : 0;
+      const soon = hrs > 24 ? ' · через ' + Math.round(hrs / 24) + ' ' + plur(Math.round(hrs / 24), 'день', 'дня', 'дней') : '';
+      lines.push('   🕒 Пока нет на табло' + soon);
     }
   });
+  if (hasWaiting) lines.push('', '<i>Проверяем автоматически: за 1–5 дн — раз в сутки, в день вылета — каждые 3 ч, за 4 ч — каждые 20–30 мин.</i>');
   return lines.join('\n');
 }
 

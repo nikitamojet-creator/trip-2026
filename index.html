@@ -1454,7 +1454,7 @@ function renderHeader() {
 /* живой статус рейса (AirLabs / Code.gs) */
 function flightLiveHtml(t) {
   const lv = t?.live; if (!lv || !lv.at) return '';
-  const st = lv.status || '', dl = +lv.delay || 0;
+  const st = lv.status || '', dl = +lv.delay || 0, sh = +lv.shift || 0;
   const depT = fmtT(lv.depEst), arrT = fmtT(lv.arrEst);
   const gate = [lv.depTerm ? `Терминал ${lv.depTerm}` : '', lv.depGate ? `гейт ${lv.depGate}` : ''].filter(Boolean).join(', ');
   let cls = 'live-ok', txt = '';
@@ -1463,6 +1463,7 @@ function flightLiveHtml(t) {
   else if (st === 'landed') { cls = 'live-info'; txt = '🛬 Приземлился' + (arrT ? ` в ${arrT}` : ''); }
   else if (st === 'en-route' || st === 'active') { cls = dl >= 15 ? 'live-warn' : 'live-info'; txt = '🛫 В полёте' + (dl >= 15 ? ` · задержка +${dl} мин` : '') + (arrT ? ` · прилёт ${arrT}` : ''); }
   else if (dl >= 10) { cls = 'live-warn'; txt = `⚠️ Задержка +${dl} мин` + (depT ? ` · вылет в ${depT}` : ''); }
+  else if (sh <= -10) { cls = 'live-warn'; txt = `⚠️ Перенесён раньше (${sh} мин)` + (depT ? ` · вылет в ${depT}` : ''); }
   else { cls = 'live-ok'; txt = '✅ По расписанию'; }
   if (gate && st !== 'landed' && st !== 'cancelled') txt += ` · ${gate}`;
   return `<div class="live-b ${cls}">${esc(txt)}</div>`;
