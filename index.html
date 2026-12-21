@@ -647,7 +647,26 @@ select.msel{width:112px;flex:none;height:34px!important;padding:0 28px 0 12px;fo
 .live-bad{background:color-mix(in srgb,var(--red) 16%,transparent);color:var(--red)}
 .live-info{background:color-mix(in srgb,var(--link) 14%,transparent);color:var(--link)}
 .mchk{display:flex;gap:8px;align-items:center;font-size:13.5px;margin:4px 2px 0}.mchk input{width:auto;flex:none}
-nav.six button{font-size:10px}nav.six button b{font-size:19px}
+.pgrp{padding:0;overflow:hidden;margin-bottom:10px}
+.pgrp-h{display:flex;align-items:center;gap:10px;padding:12px 14px;cursor:pointer;user-select:none}
+.pgrp-h:active{background:var(--soft)}
+.pgrp-dot{width:10px;height:10px;border-radius:50%;flex:none}
+.pgrp-t{font-weight:700;font-size:15.5px;line-height:1.2}
+.pgrp-sub{font-size:12px;color:var(--hint);margin-top:2px}
+.pgrp-cnt{font-size:12px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--soft);color:var(--hint);white-space:nowrap}
+.pgrp-cnt.has{background:color-mix(in srgb,var(--link) 14%,transparent);color:var(--link)}
+.pgrp-add{border:0;background:color-mix(in srgb,var(--link) 14%,transparent);color:var(--link);border-radius:10px;height:30px;padding:0 10px;font-size:13px;font-weight:600;cursor:pointer;flex:none;display:inline-flex;align-items:center;gap:3px}
+.pgrp-ch{color:var(--hint);font-size:12px;transition:transform .15s;flex:none}
+.pgrp.open .pgrp-ch{transform:rotate(180deg)}
+.pgrp-b{border-top:1px solid var(--line);padding:6px 12px 10px;background:color-mix(in srgb,var(--soft) 45%,var(--card))}
+.pitem{display:flex;align-items:flex-start;gap:10px;padding:9px 2px;border-top:1px solid var(--line);cursor:pointer}
+.pitem:first-child{border-top:0}
+.pitem.done{opacity:.55}.pitem.done .pitem-n{text-decoration:line-through}
+.pitem-n{font-weight:600;font-size:14.5px;line-height:1.25}
+.pitem-d{display:inline-flex;align-items:center;gap:3px;font-size:11.5px;font-weight:600;padding:1px 7px;border-radius:999px;background:color-mix(in srgb,var(--link) 13%,transparent);color:var(--link);margin-right:4px}
+.opt-form{display:flex;gap:6px;margin-top:8px}
+.opt-form input{flex:1;height:36px!important;font-size:13.5px;padding:6px 10px}
+.opt-form button{flex:none;height:36px;padding:0 12px;font-size:13px}
 </style>
 </head>
 <body>
@@ -663,20 +682,17 @@ nav.six button{font-size:10px}nav.six button b{font-size:19px}
 <main class="wrap">
   <div id="banner"></div>
   <section class="tab active" id="tab-route"></section>
-  <section class="tab" id="tab-days"></section>
   <section class="tab" id="tab-book"></section>
-  <section class="tab" id="tab-money"></section>
   <section class="tab" id="tab-places"><div id="placesTop"></div><div id="mapBox" style="display:none"><div id="map"></div></div><div id="placesList"></div></section>
+  <section class="tab" id="tab-money"></section>
   <section class="tab" id="tab-notes"></section>
 </main>
 
-<button class="fab" id="fab" aria-label="Добавить">+</button>
-<nav class="six"><div class="in" id="nav">
+<nav><div class="in" id="nav">
   <button data-tab="route" class="active"><b>🧭</b>Маршрут</button>
-  <button data-tab="days"><b>🗓</b>По дням</button>
   <button data-tab="book"><b>🎫</b>Брони</button>
-  <button data-tab="money"><b>💰</b>Расходы</button>
   <button data-tab="places"><b>📍</b>Места</button>
+  <button data-tab="money"><b>💰</b>Расходы</button>
   <button data-tab="notes"><b>💬</b>Заметки</button>
 </div></nav>
 
@@ -1101,7 +1117,7 @@ async function initStore() {
   if (cached) data = cached;
   // ссылка сразу на файл: показываем его, не дожидаясь подключения базы
   if (FILE_Q) { history.replaceState(null, '', location.pathname + '?t=' + TRIP); openFile(FILE_Q, { auto: qs.has('dl') }); }
-  if (DAY_Q) { history.replaceState(null, '', location.pathname + '?t=' + TRIP); renderDays._s = 1; tab = 'days'; render(); setTimeout(() => document.getElementById('day-' + DAY_Q)?.scrollIntoView({ block: 'start' }), 180); }
+  if (DAY_Q) { history.replaceState(null, '', location.pathname + '?t=' + TRIP); renderDays._s = 1; tab = 'route'; routeView = 'days'; ls.set('trip-rview', 'days'); render(); setTimeout(() => document.getElementById('day-' + DAY_Q)?.scrollIntoView({ block: 'start' }), 180); }
   if (CFG.firebase) {
     try {
       const { db, dbm } = await loadFb();
@@ -1404,11 +1420,13 @@ function homeGroups(stops, home, after) {
 }
 
 /* ---------------- rendering ---------------- */
-let tab = ls.get('trip-tab') || 'route', bookSeg = 'tickets', placesView = 'list', placeCity = '', notesSeg = 'notes', noteCity = '', mapBack = null;   // mapBack: на карту пришли из схемы, помним, какой вид «Мест» вернуть
+let _savedTab = ls.get('trip-tab') || 'route';
+let tab = _savedTab === 'days' ? 'route' : _savedTab, bookSeg = 'tickets', placesView = 'list', placeCity = '', notesSeg = 'notes', noteCity = '', mapBack = null;   // mapBack: на карту пришли из схемы, помним, какой вид «Мест» вернуть
+const openPlaceCities = new Set();
 
 function render() {
   renderHeader();
-  ({ route: renderRoute, days: renderDays, book: renderBook, money: renderMoney, places: renderPlaces, notes: renderNotes }[tab] || renderRoute)();
+  ({ route: renderRoute, book: renderBook, money: renderMoney, places: renderPlaces, notes: renderNotes }[tab] || renderRoute)();
   document.querySelectorAll('#nav button').forEach(x => x.classList.toggle('active', x.dataset.tab === tab));
   const mBtn = document.querySelector('#nav button[data-tab="money"]');
   if (mBtn) {
@@ -1420,7 +1438,6 @@ function render() {
     if (invs.length && !render._famToast) { render._famToast = 1; setTimeout(() => toast(`👨‍👩‍👧 ${invs[0].from} приглашает в общий бюджет — открой «Расходы»`, 3500), 800); }
   }
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x.id === 'tab-' + tab));
-  $('#fab').style.display = (tab === 'places' && placesView === 'map') || tab === 'book' || tab === 'money' || tab === 'notes' || (tab === 'route' && routeView === 'sum' && openRow !== null) || pend.size ? 'none' : '';
   $('#pendBar').style.display = pend.size ? 'flex' : 'none';
   if (pend.size) $('#pendN').textContent = `Изменений: ${pend.size}`;
   const pc = mode === 'fb' ? pendingCount() : 0;
@@ -1487,7 +1504,7 @@ function legHtml(t) {
 function gapHtml(from, to, date, label) {
   return `<div class="leg gap tap" data-addleg="${esc(from || '')}|${esc(to || '')}|${esc(date || '')}"><div class="ic">❔</div>${label || `${from ? esc(from) + ' → ' : ''}${esc(to)}: как добираемся? <u>Добавить билет</u>`}</div>`;
 }
-let routeView = ls.get('trip-rview') || 'sum', openRow = null, sumRows = [];
+let routeView = _savedTab === 'days' ? 'days' : (ls.get('trip-rview') || 'sum'), openRow = null, sumRows = [];
 const dm = s => s ? `${s.slice(8, 10)}.${s.slice(5, 7)}` : '';
 function summaryRows() {
   const stops = stopsSorted(), all = list('transport');
@@ -1651,7 +1668,7 @@ function renderSummary() {
   const tRows = sumRows.filter(r => r.kind === 'move' || r.kind === 'ret' || r.kind === 'home'), sRows = sumRows.filter(r => (r.kind === 'move' || r.kind === 'extra') && !r.ns);
   const tOk = tRows.filter(r => tState(r) === 'on').length, sOk = sRows.filter(r => sState(r) === 'on').length;
   const noStay = sRows.filter(r => !(r.stay && r.stay.status !== 'todo')).reduce((a, r) => a + stayNights(r), 0);
-  let h = `<div class="sumhead" style="justify-content:flex-end"><span>билеты <b>${tOk}/${tRows.length}</b> · жильё <b>${sOk}/${sRows.length}</b>${noStay ? ` · без жилья <b style="color:var(--warn)">${nights(noStay)}</b>` : ''}</span></div>
+  let h = `<div class="sumhead" style="align-items:center"><button class="chip link badd" data-add="stops">＋ Город</button><span>билеты <b>${tOk}/${tRows.length}</b> · жильё <b>${sOk}/${sRows.length}</b>${noStay ? ` · без жилья <b style="color:var(--warn)">${nights(noStay)}</b>` : ''}</span></div>
     <div class="card" style="padding:8px 8px 4px"><div class="shint">Нажми метку, чтобы отметить; строку, чтобы раскрыть</div><div class="shd"><span>дата</span><span>маршрут</span><span>билет</span><span>жильё</span></div>`;
   sumRows.forEach((r, i) => {
     if (r.kind === 'mark') { h += markHtml(r); return; }
@@ -1743,17 +1760,21 @@ function rowDetail(r, i) {
   }
   if (r.kind === 'home' && someoneOut(r) && r.at) h += `<div class="ln" style="margin-top:4px"><span class="muted">${esc(r.ppl.join(', '))} ${r.ppl.length > 1 ? 'заканчивают' : 'заканчивает'} поездку в ${esc(r.at.city)}</span>${r.at.id !== stopsSorted().pop()?.id ? `<button class="chip" data-unleave="${r.at.id}|${esc(r.ppl.join(','))}">↩ Едут дальше со всеми</button>` : ''}</div>`;
   if (r.kind === 'move' && r.stop) {
-    const dated = list('places').filter(p => p.day && normCity(p.city) === normCity(r.stop.city) && (!r.stop.from || p.day >= r.stop.from) && (!r.stop.to || p.day <= r.stop.to))
+    const cityAll = list('places').filter(p => normCity(p.city) === normCity(r.stop.city));
+    const dated = cityAll.filter(p => p.day && (!r.stop.from || p.day >= r.stop.from) && (!r.stop.to || p.day <= r.stop.to))
       .sort((a, b) => a.day.localeCompare(b.day) || (a.time || '99:99').localeCompare(b.time || '99:99'));
+    const otherCnt = cityAll.length - dated.length;
+    h += `<div class="sxb"><div class="sxb-h"><span class="sxb-t">Места (${cityAll.length})</span><button class="chip link" style="padding:3px 9px;font-size:12px" data-add="places" data-city-preset="${esc(r.stop.city)}">＋ Место</button></div>`;
     if (dated.length) {
-      h += `<div class="sxb"><div class="sxb-h"><span class="sxb-t">Места по дням (${dated.length})</span><button class="chip link" style="padding:3px 9px;font-size:12px" data-add="places" data-city-preset="${esc(r.stop.city)}">＋ Место</button></div>`;
       h += dated.map(p => `<div class="ln lg" data-edit="places:${p.id}"><span class="li">${(CATS[p.cat] || CATS.other)[0]}</span>
         <div class="grow"><div class="l1">${esc(p.name)}</div>
         <div class="muted">${fmtDW(p.day)}${p.time ? ' · ' + esc(p.time) : ''}</div></div>
         <div class="lr"><span class="muted" style="font-size:13px">✎</span></div></div>`).join('');
-      h += `</div>`;
     }
-    h += `<div class="sxf"><button class="chip link" data-city="${r.stop.id}">Всё про ${esc(r.stop.city)} →</button><button class="chip" data-reded="${r.stop.id}">✎ Маршрут</button><button class="chip" style="color:var(--red);margin-left:auto" data-delstop="${r.stop.id}">🗑 Убрать</button></div>`;
+    if (otherCnt > 0) h += `<div class="ln"><button type="button" class="chip link" data-goplaces="${esc(r.stop.city)}">📍 ${dated.length ? `И ещё ${otherCnt} без даты` : `Открыть места (${otherCnt})`} →</button></div>`;
+    else if (!cityAll.length) h += `<div class="ln"><span class="muted">Пока не добавлено — нажми «＋ Место»</span></div>`;
+    h += `</div>`;
+    h += `<div class="sxf"><button class="chip link" data-goplaces="${esc(r.stop.city)}">📍 Места: ${esc(r.stop.city)}</button><button class="chip" data-reded="${r.stop.id}">✎ Маршрут</button><button class="chip" style="color:var(--red);margin-left:auto" data-delstop="${r.stop.id}">🗑 Убрать</button></div>`;
   }
   return h + `</div>`;
 }
@@ -2335,8 +2356,9 @@ function startCard() {
     ${row(2, 'Позови друзей', 'Ссылкой в чат компании: все увидят поездку и смогут дополнять', 'Позвать', 'data-invite')}</div>`;
 }
 function renderRoute() {
-  const seg = startCard() + nowCard() + `<div class="seg"><button data-rview="sum" class="${routeView === 'sum' ? 'on' : ''}">☰ Сводка</button><button data-rview="map" class="${routeView === 'map' ? 'on' : ''}">🧭 Схема</button></div>`;
+  const seg = startCard() + nowCard() + `<div class="seg"><button data-rview="sum" class="${routeView === 'sum' ? 'on' : ''}">☰ Сводка</button><button data-rview="map" class="${routeView === 'map' ? 'on' : ''}">🧭 Схема</button><button data-rview="days" class="${routeView === 'days' ? 'on' : ''}">🗓 По дням</button></div>`;
   if (routeView === 'sum') { $('#tab-route').innerHTML = seg + (stopsSorted().length ? renderSummary() : `<div class="empty"><b>🧭</b>Добавьте первый город<br><br><button class="chip link" data-add="stops">＋ Город</button></div>`); return; }
+  if (routeView === 'days') { renderDays(seg); return; }
   renderSchema(seg);
 }
 /* --- схема маршрута ---
@@ -2605,30 +2627,30 @@ function renderSchema(seg) {
   if (sel) strip.scrollLeft = sel.offsetLeft - strip.clientWidth / 2 + sel.offsetWidth / 2;
 }
 
-/* --- город (шторка) --- */
-function openCity(id) {
-  const s0 = data.stops?.[id]; if (!s0) return false; const s = { ...s0, id };
-  const i = stopsSorted().findIndex(x => x.id === id), c = CCOL[i % CCOL.length];
-  const legs = legsByStop(list('transport').filter(visible)).by[id] || [];
-  const stays = list('stays').filter(x => stayInStop(x, s) && visible(x));
-  const places = list('places').filter(p => p.city === s.city).sort((a, b) => (a.day || '9999').localeCompare(b.day || '9999') || (a.time || '99:99').localeCompare(b.time || '99:99'));
-  const notes = list('notes').filter(n => n.city === s.city).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  const n = s.from && s.to ? daysBetween(s.from, s.to) : 0;
-  let h = `<div style="border-left:4px solid ${c};padding-left:12px;margin-bottom:14px"><h2 style="margin:0">${flagOf(s)} ${esc(s.city)}</h2>
-    <div class="muted">${esc(s.country || '')}${s.from ? ' · ' + fmtDW(s.from) + ' → ' + fmtDW(s.to) : ''}${n ? ' · ' + nights(n) : ''}</div>
-    ${s.notes ? `<div class="pre" style="margin-top:6px">${linkify(s.notes)}</div>` : ''}</div>`;
-  h += `<div class="h2" style="margin-top:0">Как добираемся</div><div class="sec">${legs.length ? legs.map(t => `<div class="ev" data-edit="transport:${t.id}"><div class="ic">${(TYPES[t.type] || TYPES.other)[0]}</div><div class="grow"><b>${esc(t.number || '')}</b> ${esc(cityOfPt(t.from))} → ${esc(cityOfPt(t.to))}<div class="muted">${fmtDW(t.depart)} ${fmtT(t.depart)}${t.confirmation ? ' · ' + esc(t.confirmation) : ''}</div></div>${avs(t.who, 3)}</div>`).join('') : `<div class="ev" data-addleg="|${esc(s.city)}|${esc(s.from || '')}"><div class="ic">❔</div><div class="grow muted">Билетов нет. Добавить</div></div>`}</div>`;
-  h += `<div class="h2">Жильё <button data-add="stays" data-city-preset="${esc(s.city)}">＋ добавить</button></div>${stays.map(stayCard).join('') || '<div class="muted" style="padding:0 4px">Пока не указано</div>'}`;
-  h += `<div class="h2">Места <button data-add="places" data-city-preset="${esc(s.city)}">＋ добавить</button></div><div class="sec">${places.map(p => `<div class="ev" data-edit="places:${p.id}"><div class="ic">${(CATS[p.cat] || CATS.other)[0]}</div><div class="grow">${esc(p.name)}${p.day ? `<div class="muted">${fmtDW(p.day)} ${esc(p.time || '')}</div>` : ''}</div></div>`).join('') || `<div class="ev muted" data-add="places" data-city-preset="${esc(s.city)}">Что хочется посмотреть? Добавить</div>`}</div>`;
-  h += `<div class="h2">Советы и ссылки про ${esc(s.city)}</div><div class="muted" style="margin:-4px 4px 8px">Общая стена компании: всё полезное про этот город</div>${composerHtml(s.city)}${notes.map(noteCard).join('')}`;
-  h += `<div class="actions"><button class="btn" data-edit="stops:${id}">✎ Изменить город</button><button class="btn" data-reded="${id}">📅 Даты</button>${stopPpl(s).length > 1 ? `<button class="btn" data-leave="${id}">🔀 Отдельно</button>` : ''}</div>`;
-  openSheet(h, { key: 'city:' + id, reopen: () => openCity(id) });
+/* --- переход к городу в сводке / в местах (без лишних всплывашек) --- */
+function jumpToStop(stopId) {
+  if (sheetOn) closeSheet();
+  tab = 'route'; routeView = 'sum'; ls.set('trip-tab', 'route'); ls.set('trip-rview', 'sum');
+  sumRows = summaryRows();
+  const idx = sumRows.findIndex(r => r.kind === 'move' && r.stop?.id === stopId);
+  openRow = idx >= 0 ? idx : null;
+  render();
+  if (idx >= 0) setTimeout(() => document.querySelector(`[data-row="${idx}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+}
+function jumpToPlacesCity(city) {
+  if (sheetOn) closeSheet();
+  const k = normCity(city);
+  if (k) openPlaceCities.add(k);
+  placesView = 'list';
+  go('places');
+  if (k) setTimeout(() => document.querySelector(`[data-pgrp="${CSS.escape(k)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
 }
 
-/* --- по дням --- */
-function renderDays() {
+/* --- по дням (вкладка внутри «Маршрут») --- */
+function renderDays(prefix = '') {
+  const box = $('#tab-route');
   const { start, end } = tripRange();
-  if (!start) return $('#tab-days').innerHTML = `<div class="empty"><b>🗓</b>Укажите даты поездки</div>`;
+  if (!start) return box.innerHTML = prefix + `<div class="empty"><b>🗓</b>Укажите даты поездки</div>`;
   const evs = {}; const add = (d, e) => { if (d) (evs[d] ||= []).push(e); };
   mergeLegs(list('transport').filter(visible)).forEach(t => add(t.depart?.slice(0,10), { o:1, time: fmtT(t.depart), sec:'transport', it:t }));
   list('stays').filter(visible).forEach(s => { add(s.checkout, { o:0, sec:'stays', it:s, kind:'out' }); add(s.checkin, { o:3, sec:'stays', it:s, kind:'in' }); });
@@ -2637,7 +2659,7 @@ function renderDays() {
   const stops = stopsSorted(), stays = list('stays').filter(visible), trs = list('transport').filter(visible);
   let first = start, last = end || start;
   Object.keys(evs).forEach(k => { if (k < first) first = k; if (k > last) last = k; });
-  const t = todayKey(); let h = ls.get('trip-planhint') || list('plans').length ? '' : `<div class="shint" style="padding:0 6px 8px">Нажми ＋ у дня, чтобы добавить занятие, заметку или ссылку</div>`;
+  const t = todayKey(); let h = prefix + (ls.get('trip-planhint') || list('plans').length ? '' : `<div class="shint" style="padding:0 6px 8px">Нажми ＋ у дня, чтобы добавить занятие, заметку или ссылку</div>`);
   for (let d = first, i = 0; d <= last && i < 150; d = addDays(d, 1), i++) {
     const dst = stops.filter(s => s.from && s.from <= d && (!s.to || d <= s.to) && (!mineOnly() || stopPpl(s).includes(me)));
     const stop = dst[dst.length - 1];
@@ -2661,7 +2683,7 @@ function renderDays() {
     }
     h += `</div>`;
   }
-  $('#tab-days').innerHTML = h;
+  box.innerHTML = h;
   if (!renderDays._s && t >= first && t <= last) { renderDays._s = 1; setTimeout(() => document.getElementById('day-' + t)?.scrollIntoView({ block: 'start' }), 60); }
 }
 function evRow(e) {
@@ -2693,7 +2715,7 @@ function ticketCard(x) {
   const arrMeta = [lv.arrIata && !String(x.to || '').includes(lv.arrIata) ? lv.arrIata : '', lv.arrTerm ? `Терминал ${lv.arrTerm}` : ''].filter(Boolean).join(' · ');
   return `<div class="card pass tap" data-edit="transport:${x.id}" style="${past ? 'opacity:.5' : ''}">
     <div class="pass-top">
-      <div class="row"><span class="muted">${fmtDW(x.depart) || 'дата не указана'}</span><span class="grow"></span>${x.status === 'todo' ? '<span class="badge warn">🔎 не куплено</span>' : '<span class="badge ok">✓ куплено</span>'}</div>
+      <div class="row" style="gap:6px"><span class="muted">${fmtDW(x.depart) || 'дата не указана'}</span><span class="grow"></span>${x.status === 'todo' ? '<span class="badge warn">🔎 не куплено</span>' : '<span class="badge ok">✓ куплено</span>'}<button type="button" class="chip link" style="padding:3px 9px;font-size:12px" data-edit="transport:${x.id}">Подробнее ✎</button></div>
       <div class="pass-route">
         <div class="pt"><b>${esc(fmtT(x.depart) || shortPt(x.from))}</b><span>${esc(x.from)}${depMeta ? `<br><small style="opacity:.85;font-weight:600">${esc(depMeta)}</small>` : ''}</span></div>
         <div class="mid"><i></i>${ic}<i></i></div>
@@ -2703,20 +2725,21 @@ function ticketCard(x) {
       ${x.notes ? `<div class="pre muted" style="margin-top:8px">${linkify(x.notes)}</div>` : ''}
     </div>
     <div class="pass-bot">${avs(x.who)}<span class="meta">${[tn, x.number, x.carrier].filter(Boolean).map(esc).join(' · ')}</span><span class="grow"></span>
-      ${copyChip(myPnr(x), 'PNR')}${extA(x.link, '🎫 Билет')}${filesChips(x)}${joinChip(x)}${myChip(x)}</div>
+      ${copyChip(myPnr(x), 'PNR')}${extA(x.link, '🎫 Билет')}${filesChips(x)}${joinChip(x)}</div>
     ${optionsHtml('transport', x, true)}
   </div>`;
 }
 function stayCard(s) {
   const n = s.checkin && s.checkout ? daysBetween(s.checkin, s.checkout) : 0;
   const badge = s.status === 'todo' ? '<span class="badge warn">🔎 Ищем</span>' : `<span class="badge ok">✓ ${s.paid ? PAID[s.paid] : 'Забронировано'}</span>`;
+  const hasMap = s.lat != null || s.mapUrl || s.address;
   return `<div class="card stay tap" data-edit="stays:${s.id}" style="--c:${cityColor(s.city)}">
-    <div class="row" style="align-items:flex-start"><div class="grow"><h3>${esc(s.name)}</h3>
-      <div class="muted">${esc(s.city || '')}${s.checkin ? ` · ${fmtD(s.checkin)} → ${fmtD(s.checkout)}` : ''}${n ? ` · ${nights(n)}` : ''}${s.early === 'yes' ? ' · <span style="color:#13a89e;font-weight:600">🌅 ранний заезд</span>' : ''}</div></div>${badge}</div>
+    <div class="row" style="align-items:flex-start;gap:6px"><div class="grow"><h3>${esc(s.name)}</h3>
+      <div class="muted">${esc(s.city || '')}${s.checkin ? ` · ${fmtD(s.checkin)} → ${fmtD(s.checkout)}` : ''}${n ? ` · ${nights(n)}` : ''}${s.early === 'yes' ? ' · <span style="color:#13a89e;font-weight:600">🌅 ранний заезд</span>' : ''}</div></div>${badge}<button type="button" class="chip link" style="padding:3px 9px;font-size:12px;flex:none" data-edit="stays:${s.id}">Подробнее ✎</button></div>
     ${s.address ? `<div class="muted" style="margin-top:6px">📍 ${esc(s.address)}</div>` : ''}
     ${s.price ? `<div class="muted">💰 ${esc(s.price)}</div>` : ''}
     ${s.notes ? `<div class="pre muted" style="margin-top:4px">${linkify(s.notes)}</div>` : ''}
-    <div class="btns">${s.who?.length ? avs(s.who) : ''}${extA(mapsUrl(s), '🗺 Карта')}${extA(s.link, '🔗 Бронь')}${copyChip(s.confirmation, '№')}${filesChips(s, 'Ваучер')}${s.phone ? `<a class="chip link ext" href="tel:${esc(s.phone.replace(/[^\d+]/g,''))}">📞</a>` : ''}</div>
+    <div class="btns">${s.who?.length ? avs(s.who) : ''}${hasMap ? extA(mapsUrl(s), '🗺 Карта') : ''}${extA(s.link, '🔗 Бронь')}${copyChip(s.confirmation, '№')}${filesChips(s, 'Ваучер')}${s.phone ? `<a class="chip link ext" href="tel:${esc(s.phone.replace(/[^\d+]/g,''))}">📞</a>` : ''}</div>
     ${optionsHtml('stays', s)}
   </div>`;
 }
@@ -2727,7 +2750,7 @@ function optionsHtml(sec, it, compact) {
       ${av(o.by || '?')}<div class="grow"><a class="ext" href="${esc(o.url)}" target="_blank" rel="noopener"><b>${esc(host(o.url))}</b></a>${o.price ? ` · <b>${esc(o.price)}</b>` : ''}
       ${o.note ? `<div class="muted">${esc(o.note)}</div>` : ''}</div>
       <button class="chip" data-pick="${o.id}">✅ Берём</button><button class="chip" data-editopt="${o.id}">✎</button></div>`).join('')}
-    <button class="chip link" data-addopt="${sec}:${it.id}" style="margin-top:8px">＋ ${ops.length ? 'ещё вариант' : 'предложить вариант / ссылку'}</button></div>`;
+    ${it.status === 'todo' ? `<form class="opt-form" data-optform="${sec}:${it.id}"><input name="url" inputmode="url" placeholder="${sec === 'stays' ? 'Ссылка на вариант жилья…' : 'Ссылка на вариант билета…'}" autocomplete="off"><button class="btn pri">＋ Вариант</button></form>` : ''}</div>`;
 }
 /* «Брони»: сжатые таблицы, одна строка на билет или жильё; подробности раскрываются по нажатию */
 let bookOpen = null;
@@ -3456,26 +3479,79 @@ document.addEventListener('change', e => { if (exf && e.target.closest?.('#expFo
 /* --- места --- */
 function renderPlaces() {
   const all = list('places');
-  const cities = cityNames();
-  $('#placesTop').innerHTML = `${mapBack && placesView === 'map' ? '<button class="mapback" data-mapback>← Назад к схеме</button>' : ''}<div class="seg"><button data-pview="list" class="${placesView === 'list' ? 'on' : ''}">☰ Список</button><button data-pview="map" class="${placesView === 'map' ? 'on' : ''}">🗺 Карта маршрута</button></div>
-    ${placesView === 'list' ? `<div class="hscroll"><button class="chip ${!placeCity ? 'on' : ''}" data-pcity="">Все</button>${cities.map(c => `<button class="chip ${placeCity === c ? 'on' : ''}" data-pcity="${esc(c)}">${esc(c)}</button>`).join('')}</div>` : ''}`;
+  const mineM = mineOnly();
+  const stops = stopsSorted().filter(s => !mineM || stopPpl(s).includes(me));
+  $('#placesTop').innerHTML = `${mapBack && placesView === 'map' ? '<button class="mapback" data-mapback>← Назад к схеме</button>' : ''}<div class="seg"><button data-pview="list" class="${placesView === 'list' ? 'on' : ''}">☰ По городам</button><button data-pview="map" class="${placesView === 'map' ? 'on' : ''}">🗺 На карте</button></div>`;
   $('#mapBox').style.display = placesView === 'map' ? '' : 'none';
   if (placesView === 'map') { $('#placesList').innerHTML = ''; return renderMap(); }
-  const items = all.filter(p => !placeCity || p.city === placeCity)
-    .sort((a, b) => cities.indexOf(a.city) - cities.indexOf(b.city) || (a.done ? 1 : 0) - (b.done ? 1 : 0) || (a.day || '9').localeCompare(b.day || '9'));
-  let h = '', cur = null;
-  for (const p of items) {
-    if (!placeCity && p.city !== cur) { cur = p.city; h += `<div class="h2"><span><span style="color:${cityColor(cur)}">●</span> ${esc(cur || 'Без города')}</span></div>`; }
-    const [ic] = CATS[p.cat] || CATS.other;
-    h += `<div class="card place tap ${p.done ? 'done' : ''}" data-edit="places:${p.id}">
-      <div class="pi">${ic}</div>
-      <div class="grow"><h3>${esc(p.name)}</h3>
-        <div class="muted">${[p.day ? fmtDW(p.day) + (p.time ? ' ' + p.time : '') : '', p.price].filter(Boolean).map(esc).join(' · ')}</div>
-        ${p.notes ? `<div class="pre muted">${linkify(p.notes)}</div>` : ''}
-        <div class="btns" style="margin-top:6px">${extA(mapsUrl(p), '🗺')}${extA(p.link, '🔗 Ссылка')}${p.updatedBy ? `<span class="muted">${esc(p.updatedBy)}</span>` : ''}</div></div>
-      <button class="ck ${p.done ? 'on' : ''}" data-done="${p.id}" title="Были">${p.done ? '✓' : ''}</button></div>`;
+  // Группируем все города маршрута в хронологическом порядке (повторяющиеся города склеиваем в одну раскрывашку)
+  const grpMap = new Map(), groups = [];
+  for (const s of stops) {
+    if (!s.city) continue;
+    const k = normCity(s.city);
+    let g = grpMap.get(k);
+    if (!g) { g = { k, city: s.city, color: cityColor(s.city), ranges: [], items: [] }; grpMap.set(k, g); groups.push(g); }
+    if (s.from) g.ranges.push(s.to && s.to !== s.from ? `${fmtD(s.from)} – ${fmtD(s.to)}` : fmtD(s.from));
   }
-  $('#placesList').innerHTML = h || `<div class="empty"><b>📍</b>Добавьте места, которые хочется посмотреть.<br>Дата не обязательна.</div>`;
+  const extra = [];
+  for (const p of all) {
+    const k = normCity(p.city || '');
+    if (k && grpMap.has(k)) grpMap.get(k).items.push(p);
+    else extra.push(p);
+  }
+  if (extra.length) groups.push({ k: '__other', city: 'Другие / без города', color: 'var(--hint)', ranges: [], items: extra, isOther: true });
+  // При самом первом открытии раскрываем первый город с местами (или первый город маршрута)
+  if (!renderPlaces._init && groups.length) {
+    renderPlaces._init = 1;
+    const first = groups.find(g => g.items.length) || groups[0];
+    if (first) openPlaceCities.add(first.k);
+  }
+  const sortPlaces = xs => [...xs].sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0) || (a.day ? 0 : 1) - (b.day ? 0 : 1) || (a.day || '').localeCompare(b.day || '') || (a.time || '99:99').localeCompare(b.time || '99:99') || (a.createdAt || 0) - (b.createdAt || 0));
+  const doneAll = all.filter(p => p.done).length;
+  let h = `<div class="sumhead" style="align-items:center"><button class="chip link badd" data-add="places">＋ Место</button><span>мест <b>${all.length}</b>${doneAll ? ` · были <b>${doneAll}</b>` : ''}</span></div>`;
+  if (!groups.length) {
+    h += `<div class="empty"><b>📍</b>Сначала добавь города в маршрут или нажми «＋ Место» сверху.</div>`;
+    $('#placesList').innerHTML = h;
+    return;
+  }
+  for (const g of groups) {
+    const open = openPlaceCities.has(g.k), cnt = g.items.length, doneN = g.items.filter(p => p.done).length;
+    const cntTxt = cnt ? (doneN ? `${doneN}/${cnt} ✓` : `${cnt} ${plural(cnt, 'место', 'места', 'мест')}`) : 'пусто';
+    h += `<div class="card pgrp ${open ? 'open' : ''}">
+      <div class="pgrp-h" data-pgrp="${esc(g.k)}">
+        <span class="pgrp-dot" style="background:${g.color}"></span>
+        <div class="grow"><div class="pgrp-t">${esc(g.city)}</div>${g.ranges.length ? `<div class="pgrp-sub">${esc(g.ranges.join(' · '))}</div>` : ''}</div>
+        <span class="pgrp-cnt ${cnt ? 'has' : ''}">${cntTxt}</span>
+        ${g.isOther ? '' : `<button type="button" class="pgrp-add" data-add="places" data-city-preset="${esc(g.city)}" title="Добавить место в ${esc(g.city)}">＋</button>`}
+        <span class="pgrp-ch">▾</span>
+      </div>`;
+    if (open) {
+      const sorted = sortPlaces(g.items);
+      h += `<div class="pgrp-b">`;
+      if (sorted.length) {
+        h += sorted.map(p => {
+          const [ic] = CATS[p.cat] || CATS.other;
+          const mUrl = mapsUrl(p);
+          return `<div class="pitem ${p.done ? 'done' : ''}" data-edit="places:${p.id}">
+            <div class="pi" style="font-size:20px;line-height:1.2">${ic}</div>
+            <div class="grow" style="min-width:0">
+              <div class="pitem-n">${esc(p.name)}</div>
+              <div class="muted" style="margin-top:3px;font-size:12.5px">${p.day ? `<span class="pitem-d">📅 ${esc(fmtDW(p.day))}${p.time ? ' · ' + esc(p.time) : ''}</span>` : ''}${p.price ? esc(p.price) : ''}${!p.day && !p.price ? 'в любой день' : ''}</div>
+              ${p.notes ? `<div class="pre muted" style="font-size:12.5px;margin-top:3px">${linkify(p.notes)}</div>` : ''}
+              ${(mUrl || p.link) ? `<div class="btns" style="margin-top:6px">${extA(mUrl, '🗺 Карта')}${extA(p.link, '🔗 Ссылка')}</div>` : ''}
+            </div>
+            <button type="button" class="ck ${p.done ? 'on' : ''}" data-done="${p.id}" title="Были">${p.done ? '✓' : ''}</button>
+          </div>`;
+        }).join('');
+      } else {
+        h += `<div class="muted" style="padding:8px 4px;font-size:13px">Пока нет мест в этом городе</div>`;
+      }
+      if (!g.isOther) h += `<div style="padding-top:6px"><button type="button" class="chip link" data-add="places" data-city-preset="${esc(g.city)}">＋ Добавить место в ${esc(g.city)}</button></div>`;
+      h += `</div>`;
+    }
+    h += `</div>`;
+  }
+  $('#placesList').innerHTML = h;
 }
 let map, layer;
 function renderMap() {
@@ -3620,7 +3696,7 @@ $('#sheetIn').addEventListener('input', e => { if (!sheetGuard && e.target.close
 })();
 function confirmBox(msg, cb) { if (inTG && tg.showConfirm) { try { return tg.showConfirm(msg, cb); } catch {} } cb(confirm(msg)); }
 
-function fieldHtml(f, it) {
+function fieldHtml(f, it, sec) {
   const [name, label, type, o = {}] = f;
   let v = it[name] ?? '';
   if (type === 'coords') v = it.lat != null ? `${it.lat}, ${it.lng}` : (it.mapUrl || '');
@@ -3641,8 +3717,9 @@ function fieldHtml(f, it) {
   }
   else if (type === 'file') {
     const fl = Object.entries(it.files || {});
+    const fHint = sec === 'stays' ? 'можно несколько; бронь сразу засчитается' : sec === 'transport' ? 'можно несколько; билет сразу засчитается' : 'можно несколько фото или PDF';
     input = `${fl.length ? `<div class="flist">${fl.map(([fid, m]) => `<div style="display:flex;align-items:center;gap:8px;background:var(--bg2);border-radius:12px;padding:7px 12px"><button type="button" class="grow" data-file="${fid}" style="display:flex;align-items:center;gap:8px;background:none;border:0;color:var(--link);font:inherit;font-size:14px;font-weight:600;text-align:left;padding:2px 0;cursor:pointer;min-width:0"><span>📎</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.name || (m.type?.includes('pdf') ? 'PDF' : 'Скрин'))}${m.by ? ' · ' + esc(m.by) : ''}</span><span style="font-size:12px;flex:none;opacity:.85">Открыть ›</span></button><label style="display:inline-flex;align-items:center;gap:5px;color:var(--hint);font-size:13px;cursor:pointer;flex:none;margin:0"><input type="checkbox" name="rmfile" value="${fid}" title="удалить" style="width:16px;height:16px;min-height:0!important"> удалить</label></div>`).join('')}</div>` : ''}
-      <label class="drop">📎 Прикрепить скрин или PDF<small>можно несколько; билет сразу засчитается</small><input type="file" name="${name}" accept="image/*,application/pdf" multiple hidden></label><div class="hint-s" data-fpick></div>`;
+      <label class="drop">📎 Прикрепить скрин или PDF<small>${fHint}</small><input type="file" name="${name}" accept="image/*,application/pdf" multiple hidden></label><div class="hint-s" data-fpick></div>`;
   }
   else if (type === 'pnrs') {
     const ppl = [...new Set([...people(), ...(it.who || []), ...Object.keys(it.pnrs || {})])];
@@ -3698,7 +3775,7 @@ function openForm(sec, id, preset = {}) {
   if (sec === 'stays') it.status ||= 'booked';
 
   const isAdv = f => (Array.isArray(f[0]) ? f[0][3] : f[3])?.adv;
-  const fh = f => Array.isArray(f[0]) ? `<div class="two">${f.map(x => fieldHtml(x, it)).join('')}</div>` : fieldHtml(f, it);
+  const fh = f => Array.isArray(f[0]) ? `<div class="two">${f.map(x => fieldHtml(x, it, sec)).join('')}</div>` : fieldHtml(f, it, sec);
   const basic = sc.fields.filter(f => !isAdv(f)).map(fh).join('');
   const advF = sc.fields.filter(isAdv);
   const advFilled = advF.flatMap(f => Array.isArray(f[0]) ? f : [f]).some(([n, , t]) => t === 'coords' ? it.lat != null || it.mapUrl : (Array.isArray(it[n]) ? it[n].length : it[n]));
@@ -3749,6 +3826,7 @@ function openForm(sec, id, preset = {}) {
     if (!id) { out.createdAt = Date.now(); if (sec === 'notes') out.author = author(); if (sec === 'options') out.by = author(); }
     const oldDep = sec === 'transport' ? (it.depart || '').slice(0, 10) : '', newDep = sec === 'transport' ? (out.depart || '').slice(0, 10) : '';
     if (sec === 'transport' && (out.number !== it.number || out.depart !== it.depart)) out.live = undefined;
+    if (sec === 'places' && out.city) openPlaceCities.add(normCity(out.city));
     put(sec, id || uid(), out);
     if (sibIds.length) sibIds.forEach(sid => del('transport', sid));
     haptic('medium'); closeSheet(); toast(sibIds.length ? 'Брони объединены и сохранены' : 'Сохранено');
@@ -4292,7 +4370,7 @@ function addMenu() {
 }
 
 /* ---------------- events ---------------- */
-function go(t) { if (mapBack && t !== 'places') { placesView = mapBack.pv; mapBackDrop(); } lockY = 0; tab = t; ls.set('trip-tab', t); window.scrollTo(0, 0); haptic('soft'); render(); }
+function go(t) { if (t === 'days') { routeView = 'days'; ls.set('trip-rview', 'days'); t = 'route'; } if (mapBack && t !== 'places') { placesView = mapBack.pv; mapBackDrop(); } lockY = 0; tab = t; ls.set('trip-tab', t); window.scrollTo(0, 0); haptic('soft'); render(); }
 // Настоящая карта, открытая из схемы: кнопка над картой и «назад» в Telegram возвращают к схеме
 const mapBackOn = () => !!mapBack && tab === 'places' && placesView === 'map';
 function mapBackDrop() { if (!mapBack) return; mapBack = null; if (inTG && !fv && !$('#sheet').classList.contains('open')) tg.BackButton.hide(); }
@@ -4312,7 +4390,7 @@ document.addEventListener('click', e => {
   if (notifyClick(e, T)) return;
   if (planClick(e, T)) return;
   { const sd = T.closest('[data-schday]'); if (sd) { schDay = sd.dataset.schday; haptic(); render(); return; }
-    const gd = T.closest('[data-goday]'); if (gd) { renderDays._s = 1; go('days'); const dk = gd.dataset.goday; setTimeout(() => document.getElementById('day-' + dk)?.scrollIntoView({ block: 'start' }), 80); return; }
+    const gd = T.closest('[data-goday]'); if (gd) { renderDays._s = 1; routeView = 'days'; ls.set('trip-rview', 'days'); go('route'); const dk = gd.dataset.goday; setTimeout(() => document.getElementById('day-' + dk)?.scrollIntoView({ block: 'start' }), 80); return; }
     if (T.closest('[data-schmap]')) { const pv = placesView; placesView = 'map'; go('places'); mapBack = { pv }; renderPlaces(); if (inTG) tg.BackButton.show(); return; }
     if (T.closest('[data-mapback]')) { mapBackGo(); return; } }
   const a = T.closest('a.ext');
@@ -4333,7 +4411,7 @@ document.addEventListener('click', e => {
   if (T.closest('[data-logmore]')) { logN += 60; openLog(true); return; }
   const lu = T.closest('[data-logundo]'); if (lu) { logUndo(lu.dataset.logundo); return; }
   const lo = T.closest('[data-logopen]'); if (lo) { const [sec, id] = lo.dataset.logopen.split('|');
-    if (sec === 'meta') return openMetaForm(); if (sec === 'expenses') return openExpense(id); if (sec === 'plans') return openPlan(id); if (sec === 'stops') return openCity(id);
+    if (sec === 'meta') return openMetaForm(); if (sec === 'expenses') return openExpense(id); if (sec === 'plans') return openPlan(id); if (sec === 'stops') return jumpToStop(id);
     if (sec === 'options') { const o = data.options?.[id]; if (o) { const [ps, pid] = o.parent.split(':'); return openForm(ps, pid); } }
     return openForm(sec, id); }
   const re = T.closest('[data-reded]'); if (re) { e.preventDefault(); openRouteEd({ focus: re.dataset.reded || undefined }); return; }
@@ -4357,7 +4435,7 @@ document.addEventListener('click', e => {
   const sp = T.closest('[data-split]'); if (sp) { e.stopPropagation(); openSplit(sp.dataset.split); return; }
   const fl = T.closest('[data-file]'); if (fl) { e.preventDefault(); e.stopPropagation(); openFile(fl.dataset.file); return; }
   const jn = T.closest('[data-join]'); if (jn) { e.stopPropagation(); if (!me) return openMe(true); const t = data.transport[jn.dataset.join]; if (!t) return;
-    const who = [...new Set([...(t.who || []), me])]; put('transport', jn.dataset.join, { ...t, who }); haptic('medium'); openMyTicket(jn.dataset.join, true); return; }
+    const who = [...new Set([...(t.who || []), me])]; put('transport', jn.dataset.join, { ...t, who }); haptic('medium'); openForm('transport', jn.dataset.join); toast('Добавил тебя в этот рейс'); return; }
   const mt = T.closest('[data-myticket]'); if (mt) { e.stopPropagation(); openMyTicket(mt.dataset.myticket); return; }
   const lk = T.closest('[data-like]'); if (lk) { e.stopPropagation(); if (!me) return openMe(true); const p = lk.dataset.like; confirmBox(`Отметить тебя на всех билетах, которые есть у ${p}?`, ok => ok && joinLike(p)); return; }
   const js = T.closest('[data-joinstop]'); if (js) { if (!me) return openMe(true); openJoin(js.dataset.joinstop); return; }
@@ -4370,6 +4448,7 @@ document.addEventListener('click', e => {
       put(sec, pid, { ...par, link: o.url, price: o.price || par.price, status: 'booked' }); del('options', pk.dataset.pick); toast('Отмечено как забронированное'); });
     return;
   }
+  if (T.closest('[data-optform]')) return;
   if (T.closest('[data-stop]') && !T.closest('a,button')) { e.stopPropagation(); return; }
   const mb = T.closest('[data-me]'); if (mb) { setMe(mb.dataset.me); return; }
   if (T.closest('[data-bookadd]')) { openForm(bookSeg === 'stays' ? 'stays' : 'transport', null, { status: 'booked', ...(bookSeg !== 'stays' && me && view === 'mine' ? { who: [me] } : {}) }); return; }
@@ -4377,15 +4456,16 @@ document.addEventListener('click', e => {
   const ast = T.closest('[data-addstay]'); if (ast) { const [city, checkin, checkout] = ast.dataset.addstay.split('|'); openForm('stays', null, { city, checkin, checkout, status: 'booked' }); return; }
   const al = T.closest('[data-addleg]'); if (al) { const [from, to, date] = al.dataset.addleg.split('|'); openForm('transport', null, { from, to, depart: date, status: 'booked', who: me && view === 'mine' ? [me] : [] }); return; }
   const rw = T.closest('[data-row]'); if (rw && !T.closest('button,a,input,form')) { const i = +rw.dataset.row; openRow = openRow === i ? null : i; haptic('soft'); render(); return; }
-  const ed = T.closest('[data-edit]'); if (ed) { e.preventDefault(); const [sec, id] = ed.dataset.edit.split(':'); map?.closePopup(); openForm(sec, id); return; }
-  const ct = T.closest('[data-city]'); if (ct) { e.preventDefault(); map?.closePopup(); openCity(ct.dataset.city); return; }
-  const ad = T.closest('[data-add]'); if (ad) { const sec = ad.dataset.add; const preset = {};
+  const ed = T.closest('[data-edit]'); if (ed) { e.preventDefault(); e.stopPropagation(); const [sec, id] = ed.dataset.edit.split(':'); map?.closePopup(); openForm(sec, id); return; }
+  const gp = T.closest('[data-goplaces]'); if (gp) { e.preventDefault(); e.stopPropagation(); jumpToPlacesCity(gp.dataset.goplaces); return; }
+  const ct = T.closest('[data-city]'); if (ct) { e.preventDefault(); map?.closePopup(); jumpToStop(ct.dataset.city); return; }
+  const ad = T.closest('[data-add]'); if (ad) { e.stopPropagation(); const sec = ad.dataset.add; const preset = {};
     if (ad.dataset.cityPreset) preset.city = ad.dataset.cityPreset;
     if (sec === 'transport' && me && view === 'mine') preset.who = [me];
-    if (sec === 'places' && placeCity) preset.city ||= placeCity;
     if (sec === 'notes' && noteCity) preset.city ||= noteCity;
     if (sec === 'stays' || sec === 'transport') preset.status = 'booked';
     openForm(sec, null, preset); return; }
+  const pg = T.closest('[data-pgrp]'); if (pg && !T.closest('button')) { const k = pg.dataset.pgrp; if (openPlaceCities.has(k)) openPlaceCities.delete(k); else openPlaceCities.add(k); haptic('soft'); renderPlaces(); return; }
   if (T.closest('[data-meta]')) { openMetaForm(); return; }
   const gt = T.closest('[data-go]'); if (gt) { const [t, s] = gt.dataset.go.split(':'); if (s) bookSeg = s; if (t === 'notes') notesSeg = 'notes'; go(t); return; }
   const v = T.closest('[data-view]'); if (v) { if (pend.size && v.dataset.view !== view) return toast('Сначала сохрани или отмени отметки в сводке'); view = v.dataset.view; ls.set('trip-view', view); haptic(); render(); return; }
@@ -4424,6 +4504,8 @@ document.addEventListener('submit', e => {
   }
   if (f.matches('[data-addp]')) { e.preventDefault(); const p = f.elements.p.value.trim(); if (!p) return; if (people().includes(p)) return toast('Уже есть');
     putMeta({ ...data.meta, people: [...people(), p] }); toast(`${p} добавлен(а)`); openMe(!me); return; }
+  if (f.matches('[data-optform]')) { e.preventDefault(); const u = normUrl(f.elements.url.value); if (!u) return toast('Не похоже на ссылку');
+    put('options', uid(), { parent: f.dataset.optform, url: u, by: author() || undefined, createdAt: Date.now() }); f.elements.url.value = ''; haptic('medium'); toast('Вариант добавлен. Бронью он станет после «Берём»'); return; }
   if (f.matches('[data-stayopt]')) { e.preventDefault(); const u = normUrl(f.elements.url.value); if (!u) return toast('Не похоже на ссылку');
     let id = f.dataset.stayopt;
     if (!id) { const r = sumRows[+f.dataset.ri]; if (!r?.stop) return; id = uid(); put('stays', id, { status: 'todo', name: 'Жильё: ' + r.to, city: r.to, checkin: r.stop.from, checkout: r.stop.to, who: someoneOut(r) ? r.ppl : undefined, createdAt: Date.now() }); }
@@ -4464,12 +4546,6 @@ $('#bellBtn').onclick = openNotify;
 $('#invBtn').onclick = () => openInvite();
 $('#pendSave').onclick = savePend;
 $('#pendCancel').onclick = () => { pend.clear(); render(); toast('Отметки отменены'); };
-$('#fab').onclick = () => {
-  if (tab === 'book') return openForm(bookSeg === 'stays' ? 'stays' : 'transport', null, { status: 'booked', ...(bookSeg !== 'stays' && me && view === 'mine' ? { who: [me] } : {}) });
-  if (tab === 'places') return openForm('places', null, placeCity ? { city: placeCity } : {});
-  if (tab === 'notes') { if (notesSeg === 'todo') return document.querySelector('[data-todoform] input')?.focus(); return document.querySelector('#tab-notes [data-composer] textarea')?.focus(); }
-  addMenu();
-};
 
 $('#sync').onclick = async () => {
   const entries = allFileEntries(), have = await fileCacheKeys();
