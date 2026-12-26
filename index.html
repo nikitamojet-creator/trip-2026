@@ -321,8 +321,8 @@ input.chg{border-color:var(--btn)!important;background:color-mix(in srgb,var(--b
 .sheet .sec .ev{padding:9px 0}
 .sheet .sec .ev:first-child{border-top:0}
 .sheet .card{box-shadow:none;border:1px solid var(--line)}
-label.f{display:block;margin-bottom:11px;font-size:13px;color:var(--hint)}
-label.f > span{display:block;margin-bottom:4px;font-weight:500}
+.f{display:block;margin-bottom:11px;font-size:13px;color:var(--hint)}
+.f > span{display:block;margin-bottom:4px;font-weight:500}
 input,select,textarea{min-width:0;max-width:100%;width:100%;font:inherit;font-size:16px;color:var(--text);background:var(--bg2);border:1.5px solid transparent;border-radius:12px;padding:10px 12px;outline:none}
 input:focus,select:focus,textarea:focus{border-color:var(--btn)}
 input:not([type=checkbox]):not([type=radio]):not([type=file]),select{height:46px;line-height:1.25;-webkit-appearance:none;appearance:none;border-radius:12px}
@@ -346,6 +346,10 @@ details.adv>summary::-webkit-details-marker{display:none}
 .drop small{display:block;color:var(--hint);font-weight:400;margin-top:2px}
 .flist{display:flex;flex-direction:column;gap:6px;margin-bottom:8px}
 .flist label{display:flex;align-items:center;gap:8px;background:var(--bg2);border-radius:12px;padding:8px 10px;color:var(--text);font-size:14px}
+.flist .frow{display:flex;align-items:center;gap:8px;background:var(--bg2);border-radius:12px;padding:7px 12px}
+.flist .frow.frm{opacity:.55}
+.flist .frow.frm .fname{text-decoration:line-through}
+.flist .fnew{display:flex;align-items:center;gap:8px;background:color-mix(in srgb,var(--btn) 12%,var(--bg2));border:1px dashed color-mix(in srgb,var(--btn) 45%,transparent);border-radius:12px;padding:6px 10px;color:var(--text);font-size:13.5px}
 .flist input{width:auto}
 /* схема маршрута: города «почти как на карте», стрелки переездов, лента дней */
 .sch{padding:4px 2px 0;overflow:hidden}
@@ -955,7 +959,8 @@ const itemTitle = (sec, x) => { if (!x) return '';
   if (sec === 'expenses') return expTitle(x);
   if (sec === 'plans') return String(x.text || (x.link ? host(x.link) : '')).slice(0, 50);
   return String(x.text || '').slice(0, 50); };
-const sameV = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const canon = v => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canon(v[k])])) : v;
+const sameV = (a, b) => JSON.stringify(canon(a ?? null)) === JSON.stringify(canon(b ?? null));
 function logItem(sec, id, prev, next) {
   if (!TRIP) return;
   prev = prev ? clean({ ...prev }) : null;
@@ -1011,12 +1016,16 @@ async function compressImage(f) {
   } finally { URL.revokeObjectURL(url); }
 }
 async function saveFile(f) {
-  const isImg = /^image\//.test(f.type), isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+  const isImg = /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|bmp|heic|heif)$/i.test(f.name || '');
+  const isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '');
   if (!isImg && !isPdf) throw new Error('Можно картинку или PDF');
   if (isPdf && f.size > 4e6) throw new Error('PDF больше 4 МБ');
-  const dataUrl = isImg ? await compressImage(f) : await readAsDataURL(f);
+  let dataUrl;
+  try { dataUrl = isImg ? await compressImage(f) : await readAsDataURL(f); }
+  catch { throw new Error(isImg ? 'Не удалось прочитать фото (попробуй JPEG/PNG или скриншот)' : 'Не удалось прочитать файл'); }
+  if (dataUrl.length >= 5900000) throw new Error('Файл слишком большой (макс. ~4 МБ)');
   const id = uid(), meta = { name: f.name || 'file', type: isImg ? 'image/jpeg' : 'application/pdf', by: author() || undefined, at: Date.now() };
-  if (mode === 'fb') { if (!online) throw new Error('Нет сети. Скрин можно будет прикрепить, когда появится связь'); await fb.set(fb.ref(fb.db, `${fb.root}/files/${id}`), { data: dataUrl, ...clean(meta) }); fileCachePut(id, { data: dataUrl, ...meta }); }
+  if (mode === 'fb') { if (!online) throw new Error('Нет сети. Файл можно прикрепить, когда появится связь'); await fb.set(fb.ref(fb.db, `${fb.root}/files/${id}`), { data: dataUrl, ...clean(meta) }); fileCachePut(id, { data: dataUrl, ...meta }); }
   else (data.files ||= {})[id] = { data: dataUrl, ...meta };
   return [id, clean(meta)];
 }
@@ -1093,7 +1102,8 @@ async function getFile(id) {
     if (f) fileCachePut(id, f); return f; }
   return data.files?.[id];
 }
-function removeFile(id) { if (mode === 'fb') { fbWrite(`files/${id}`, null); caches.open(FCACHE).then(c => c.delete('__f/' + id)).catch(() => {}); } else delete data.files?.[id]; }
+// Сами бинарники в files/ не удаляем при снятии файла с карточки: так «↩ Вернуть как было» в Истории всегда восстановит файл.
+function removeFile(id) { if (mode === 'fb') caches.open(FCACHE).then(c => c.delete('__f/' + id)).catch(() => {}); }
 
 async function loadFb() {
   const v = '10.12.2';
@@ -3424,12 +3434,14 @@ async function exSave() {
       if (st.split === 'pc' && Math.abs(100 - S) >= 0.01) return toast(S < 100 ? `Осталось распределить ${fmtN(100 - S, 2)}%` : 'Проценты в сумме больше 100');
       if (!(st.split === 'sh' && w.every(x => x === w[0]))) { out.split = st.split; out.parts = w.map(x => rnd(x, 4)); } }   // равные доли и есть «поровну»
   }
-  const files = { ...st.files }; st.rm.forEach(f => { delete files[f]; });
+  const uploaded = {};
   if (st.picked.length) { st.busy = 1; const btn = document.querySelector('[data-exsave]'), lbl = btn?.textContent; if (btn) { btn.disabled = true; btn.textContent = 'Загружаю…'; }
-    try { for (const f of st.picked) { const [fid, m] = await saveFile(f); files[fid] = m; } }
+    try { for (const f of st.picked) { const [fid, m] = await saveFile(f); uploaded[fid] = m; } }
     catch (err) { st.busy = 0; toast(err.message || 'Не удалось загрузить файл'); if (btn) { btn.disabled = false; btn.textContent = lbl; } return; }
     st.busy = 0; }
-  st.rm.forEach(removeFile);
+  const liveOld = st.id ? data.expenses?.[st.id] : null;
+  const files = { ...(liveOld ? (liveOld.files || {}) : st.files), ...uploaded };
+  st.rm.forEach(f => { delete files[f]; });
   out.files = Object.keys(files).length ? files : undefined;
   if (k !== 'tr') ls.set('trip-lastcur-' + TRIP, st.cur);
   put('expenses', st.id || uid(), out); haptic('medium'); if (exf === st) closeSheet();
@@ -3710,6 +3722,7 @@ function dismissSheet() {
 if (inTG) tg.BackButton.onClick(() => fv ? fvClose() : !$('#sheet').classList.contains('open') && mapBackOn() ? mapBackGo() : dismissSheet());
 $('#sheetBg').onclick = dismissSheet;
 $('#sheetIn').addEventListener('input', e => { if (!sheetGuard && e.target.closest('form')) sheetDirty = true; });
+$('#sheetIn').addEventListener('change', e => { if (!sheetGuard && e.target.closest('form')) sheetDirty = true; });
 (() => {   // потянуть шторку вниз, чтобы закрыть
   const sh = $('#sheet'), inn = $('#sheetIn'), bg = $('#sheetBg');
   let y0 = null, x0 = 0, dy = 0, t0 = 0, mode = null, grab = false;
@@ -3752,16 +3765,16 @@ function fieldHtml(f, it, sec) {
   }
   else if (type === 'file') {
     const fl = Object.entries(it.files || {});
-    const fHint = sec === 'stays' ? 'можно несколько; бронь сразу засчитается' : sec === 'transport' ? 'можно несколько; билет сразу засчитается' : 'можно несколько фото или PDF';
-    input = `${fl.length ? `<div class="flist">${fl.map(([fid, m]) => `<div style="display:flex;align-items:center;gap:8px;background:var(--bg2);border-radius:12px;padding:7px 12px"><button type="button" class="grow" data-file="${fid}" style="display:flex;align-items:center;gap:8px;background:none;border:0;color:var(--link);font:inherit;font-size:14px;font-weight:600;text-align:left;padding:2px 0;cursor:pointer;min-width:0"><span>📎</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.name || (m.type?.includes('pdf') ? 'PDF' : 'Скрин'))}${m.by ? ' · ' + esc(m.by) : ''}</span><span style="font-size:12px;flex:none;opacity:.85">Открыть ›</span></button><label style="display:inline-flex;align-items:center;gap:5px;color:var(--hint);font-size:13px;cursor:pointer;flex:none;margin:0"><input type="checkbox" name="rmfile" value="${fid}" title="удалить" style="width:16px;height:16px;min-height:0!important"> удалить</label></div>`).join('')}</div>` : ''}
-      <label class="drop">📎 Прикрепить скрин или PDF<small>${fHint}</small><input type="file" name="${name}" accept="image/*,application/pdf" multiple hidden></label><div class="hint-s" data-fpick></div>`;
+    const fHint = sec === 'stays' ? 'можно несколько; после выбора нажми «Сохранить»' : sec === 'transport' ? 'можно несколько; после выбора нажми «Сохранить»' : 'можно несколько фото или PDF; нажми «Сохранить»';
+    input = `${fl.length ? `<div class="flist">${fl.map(([fid, m]) => `<div class="frow"><button type="button" class="grow" data-file="${fid}" style="display:flex;align-items:center;gap:8px;background:none;border:0;color:var(--link);font:inherit;font-size:14px;font-weight:600;text-align:left;padding:2px 0;cursor:pointer;min-width:0"><span>📎</span><span class="fname" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(m.name || (m.type?.includes('pdf') ? 'PDF' : 'Скрин'))}${m.by ? ' · ' + esc(m.by) : ''}</span><span style="font-size:12px;flex:none;opacity:.85">Открыть ›</span></button><label style="display:inline-flex;align-items:center;gap:5px;color:var(--hint);font-size:13px;cursor:pointer;flex:none;margin:0;padding:0;background:none"><input type="checkbox" name="rmfile" value="${fid}" title="удалить" style="width:16px;height:16px;min-height:0!important"> удалить</label></div>`).join('')}</div>` : ''}
+      <label class="drop">📎 Прикрепить скрин или PDF<small>${fHint}</small><input type="file" name="${name}" accept="image/*,application/pdf" multiple hidden></label><div class="flist" data-fpick style="margin-top:6px;margin-bottom:0"></div>`;
   }
   else if (type === 'pnrs') {
     const ppl = [...new Set([...people(), ...(it.who || []), ...Object.keys(it.pnrs || {})])];
     const pmap = it.pnrs || {};
     const hasPersonal = Object.values(pmap).some(Boolean);
     const conf = it.confirmation || '';
-    return `<div class="f" style="margin-bottom:11px"><span style="display:block;margin-bottom:4px;font-size:13px;font-weight:500;color:var(--hint)">${esc(label)}</span>
+    return `<div class="f"><span>${esc(label)}</span>
       <div style="display:flex;gap:6px;align-items:center"><input name="confirmation" value="${esc(conf)}" placeholder="Общий код (если одна бронь на всех)" autocomplete="off" style="text-transform:uppercase">${conf ? copyChip(conf, '') : ''}</div>
       ${ppl.length ? `<details class="adv" style="margin:4px 0 0" ${hasPersonal ? 'open' : ''}><summary style="padding:6px 0;font-size:13px">Личные коды по участникам${hasPersonal ? ` (${Object.values(pmap).filter(Boolean).length})` : ''} ▾</summary>
         <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px">${ppl.map(p => { const pv = pmap[p] || ''; return `<div style="display:flex;align-items:center;gap:8px">${av(p)}<span style="min-width:68px;font-size:13.5px">${esc(p)}</span><input name="pnr__${esc(p)}" value="${esc(pv)}" placeholder="PNR" autocomplete="off" style="height:36px!important;font-size:14px;text-transform:uppercase">${pv ? copyChip(pv, '') : ''}</div>`; }).join('')}</div></details>` : ''}</div>`;
@@ -3775,7 +3788,8 @@ function fieldHtml(f, it, sec) {
     input = `<input id="${id}" name="${name}" type="${t}" value="${esc(v)}" ${o.req ? 'required' : ''} placeholder="${esc(o.ph || (type === 'coords' ? 'Ссылка Google Maps или 13.75, 100.50' : ''))}" autocomplete="off">`;
     if (type === 'coords') input += `<div class="hint-s">Google Maps: долгий тап по точке → скопировать координаты, или «Поделиться» → ссылка. <a href="#" data-geo="${id}">📍 Я здесь</a></div>`;
   }
-  return `<label class="f"><span>${esc(label)}${o.req ? ' *' : ''}</span>${input}</label>`;
+  const tag = type === 'file' || type === 'people' || type === 'datetime' ? 'div' : 'label';
+  return `<${tag} class="f"><span>${esc(label)}${o.req ? ' *' : ''}</span>${input}</${tag}>`;
 }
 function openForm(sec, id, preset = {}) {
   if (sec === 'stops' && !id) return openRouteEd({ add: 1 });   // новые города добавляются в редакторе маршрута
@@ -3822,34 +3836,48 @@ function openForm(sec, id, preset = {}) {
   $('#cancelBtn').onclick = closeSheet;
   if (sec === 'stops') form.querySelector('h2').insertAdjacentHTML('afterend', `<div class="muted" style="margin:-6px 0 12px">${it.from === it.to ? fmtD(it.from) + ', на один день' : fmtD(it.from) + ' – ' + fmtD(it.to)} · <a href="#" data-reded="${id}">изменить даты и порядок</a></div>`);
   if (sibIds.length) form.querySelector('h2').insertAdjacentHTML('afterend', `<div class="sxinfo" style="margin:-4px 0 12px">🔗 Собраны все брони на этот рейс (${sibIds.length + 1} шт.). После «Сохранить» они объединятся в одну общую карточку.</div>`);
-  form.addEventListener('change', e => { if (e.target.type === 'file') { const n = e.target.files.length; form.querySelector('[data-fpick]').textContent = n ? `Выбрано файлов: ${n}. Нажмите «Сохранить»` : ''; const st = form.querySelector('input[name=status][value=booked]'); if (n && st) st.checked = true; } });
+  const initPnrs = { ...(it.pnrs || {}) };
+  const queuedFiles = [];
+  const paintQueued = () => {
+    const box = form.querySelector('[data-fpick]'); if (!box) return;
+    if (!queuedFiles.length) { box.innerHTML = ''; return; }
+    box.innerHTML = queuedFiles.map((fl, i) => `<div class="fnew"><span>📄</span><span class="grow" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(fl.name || 'Файл')}</span><button type="button" class="x" data-rmq="${i}" aria-label="Убрать из очереди" style="background:none;border:0;color:var(--hint);font-size:18px;line-height:1;padding:0 4px;cursor:pointer">×</button></div>`).join('')
+      + `<div class="hint-s" style="color:var(--link);font-weight:600;margin-top:2px">Готово к загрузке (${queuedFiles.length}) — нажми «Сохранить» внизу</div>`;
+  };
+  form.addEventListener('click', e => {
+    const rmq = e.target.closest('[data-rmq]');
+    if (rmq) { e.preventDefault(); queuedFiles.splice(+rmq.dataset.rmq, 1); paintQueued(); }
+  });
+  form.addEventListener('change', e => {
+    if (e.target.name === 'rmfile') { e.target.closest('.frow')?.classList.toggle('frm', e.target.checked); return; }
+    if (e.target.type === 'file') {
+      const picked = [...(e.target.files || [])];
+      if (picked.length) {
+        queuedFiles.push(...picked);
+        e.target.value = '';
+        sheetDirty = true;
+        paintQueued();
+        const st = form.querySelector('input[name=status][value=booked]'); if (st) st.checked = true;
+      }
+    }
+  });
   if ($('#delBtn')) $('#delBtn').onclick = () => confirmBox('Удалить запись?', ok => { if (ok) { del(sec, id); closeSheet(); toast('Удалено. Вернуть можно в «🕘 Истории»'); } });
   form.onsubmit = async e => {
     e.preventDefault();
     const out = { ...it };
-    for (const f of sc.fields.flatMap(f => Array.isArray(f[0]) ? f : [f])) {
+    const flatFields = sc.fields.flatMap(f => Array.isArray(f[0]) ? f : [f]);
+    let hasFileField = false;
+    const formPnrs = {};
+    for (const f of flatFields) {
       const [name, , type] = f;
       if (type === 'people') out.who = [...form.querySelectorAll('input[name=who]:checked')].map(x => x.value);
       else if (type === 'pnrs') {
         out.confirmation = (form.elements.confirmation?.value || '').trim().toUpperCase() || undefined;
-        const pmap = {};
-        form.querySelectorAll('input[name^="pnr__"]').forEach(el => { const p = el.name.slice(5), val = el.value.trim().toUpperCase(); if (val) pmap[p] = val; });
-        out.pnrs = Object.keys(pmap).length ? pmap : undefined;
+        form.querySelectorAll('input[name^="pnr__"]').forEach(el => { formPnrs[el.name.slice(5)] = el.value.trim().toUpperCase(); });
       }
       else if (type === 'chips') out[name] = form.querySelector(`input[name=${name}]:checked`)?.value || '';
       else if (type === 'datetime') { const d = form.elements[name + '__d'].value, t = form.elements[name + '__t'].value; out[name] = d ? (t ? d + 'T' + t : d) : ''; }
-      else if (type === 'file') {
-        const files = { ...(it.files || {}) };
-        form.querySelectorAll('input[name=rmfile]:checked').forEach(x => { delete files[x.value]; removeFile(x.value); });
-        const picked = [...(form.elements[name]?.files || [])];
-        if (picked.length) {
-          const btn = $('#saveBtn'); btn.disabled = true; btn.textContent = 'Загружаю…';
-          try { for (const fl of picked) { const [fid, m] = await saveFile(fl); files[fid] = m; } }
-          catch (err) { toast(err.message || 'Не удалось загрузить файл'); btn.disabled = false; btn.textContent = 'Сохранить'; return; }
-          if ('status' in out || sec === 'transport' || sec === 'stays') out.status = 'booked';
-        }
-        out.files = Object.keys(files).length ? files : undefined;
-      }
+      else if (type === 'file') { hasFileField = true; }
       else if (type === 'coords') {
         const raw = form.elements[name].value.trim(), c = parseCoords(raw);
         delete out.lat; delete out.lng; delete out.mapUrl;
@@ -3858,9 +3886,39 @@ function openForm(sec, id, preset = {}) {
     }
     if (sec === 'stops') { if (!out.who.length) { toast('Отметь, кто едет'); return; } if (out.who.length >= people().length) out.who = undefined; }
 
+    const uploaded = {};
+    if (hasFileField && queuedFiles.length) {
+      const btn = $('#saveBtn'); btn.disabled = true; btn.textContent = 'Загружаю…';
+      try { for (const fl of queuedFiles) { const [fid, m] = await saveFile(fl); uploaded[fid] = m; } }
+      catch (err) { toast(err.message || 'Не удалось загрузить файл'); btn.disabled = false; btn.textContent = 'Сохранить'; return; }
+      if ('status' in out || sec === 'transport' || sec === 'stays') out.status = 'booked';
+    }
+    // После загрузки файлов берём актуальную запись из базы, чтобы не затереть файлы и PNR, которые кто-то добавил, пока эта форма была открыта.
+    const liveCur = id ? (data[sec]?.[id] || it) : {};
+    if (hasFileField) {
+      const files = { ...(liveCur.files || {}) };
+      if (sibIds.length) sibIds.forEach(sid => Object.assign(files, data.transport?.[sid]?.files || {}));
+      form.querySelectorAll('input[name=rmfile]:checked').forEach(x => { delete files[x.value]; removeFile(x.value); });
+      Object.assign(files, uploaded);
+      out.files = Object.keys(files).length ? files : undefined;
+    }
+    if (Object.keys(formPnrs).length) {
+      const mergedPnrs = { ...(liveCur.pnrs || {}) };
+      if (sibIds.length) sibIds.forEach(sid => Object.assign(mergedPnrs, data.transport?.[sid]?.pnrs || {}));
+      for (const [p, val] of Object.entries(formPnrs)) {
+        const initV = (initPnrs[p] || '').trim().toUpperCase();
+        if (val !== initV) { if (val) mergedPnrs[p] = val; else delete mergedPnrs[p]; }
+        else if (val && !mergedPnrs[p]) mergedPnrs[p] = val;
+      }
+      out.pnrs = Object.keys(mergedPnrs).length ? mergedPnrs : undefined;
+    }
+
     if (!id) { out.createdAt = Date.now(); if (sec === 'notes') out.author = author(); if (sec === 'options') out.by = author(); }
     const oldDep = sec === 'transport' ? (it.depart || '').slice(0, 10) : '', newDep = sec === 'transport' ? (out.depart || '').slice(0, 10) : '';
-    if (sec === 'transport' && (out.number !== it.number || out.depart !== it.depart)) out.live = undefined;
+    if (sec === 'transport') {
+      if (out.number !== it.number || out.depart !== it.depart) out.live = undefined;
+      else if (liveCur.live) out.live = liveCur.live;
+    }
     if (sec === 'places' && out.city) openPlaceCities.add(normCity(out.city));
     put(sec, id || uid(), out);
     if (sibIds.length) sibIds.forEach(sid => del('transport', sid));
@@ -4325,13 +4383,15 @@ function openMyTicket(id, justJoined) {
   form.addEventListener('change', e => { if (e.target.type === 'file') form.querySelector('[data-fpick]').textContent = e.target.files.length ? `Выбрано: ${e.target.files.length}` : ''; });
   form.onsubmit = async e => {
     e.preventDefault();
-    const cur = { ...data.transport[id] }, pnr = form.elements.pnr.value.trim().toUpperCase();
-    const pnrs = { ...(cur.pnrs || {}) }; if (pnr) pnrs[me] = pnr; else delete pnrs[me];
-    const files = { ...(cur.files || {}) };
-    const picked = [...form.elements.f.files];
+    const pnr = form.elements.pnr.value.trim().toUpperCase();
+    const picked = [...form.elements.f.files], uploaded = {};
     if (picked.length) { const b = $('#saveBtn'); b.disabled = true; b.textContent = 'Загружаю…';
-      try { for (const fl of picked) { const [fid, m] = await saveFile(fl); files[fid] = m; } } catch (err) { toast(err.message || 'Не удалось'); b.disabled = false; b.textContent = 'Сохранить'; return; } }
-    put('transport', id, { ...cur, pnrs: Object.keys(pnrs).length ? pnrs : undefined, files: Object.keys(files).length ? files : undefined });
+      try { for (const fl of picked) { const [fid, m] = await saveFile(fl); uploaded[fid] = m; } } catch (err) { toast(err.message || 'Не удалось'); b.disabled = false; b.textContent = 'Сохранить'; return; } }
+    const cur = { ...(data.transport?.[id] || {}) };
+    const pnrs = { ...(cur.pnrs || {}) }; if (pnr) pnrs[me] = pnr; else delete pnrs[me];
+    const files = { ...(cur.files || {}), ...uploaded };
+    const status = (picked.length || pnr) ? 'booked' : cur.status;
+    put('transport', id, { ...cur, status, pnrs: Object.keys(pnrs).length ? pnrs : undefined, files: Object.keys(files).length ? files : undefined });
     closeSheet(); toast('Сохранено'); haptic('medium');
   };
 }
