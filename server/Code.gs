@@ -32,7 +32,7 @@ function doPost(e) {
 function doGet() {
   const token = getToken();
   const q = airlabsQuotaGet();
-  const res = { ok: true, token: !!token, airlabs: !!getAirlabsKey(), airlabsUsed: q.n, airlabsLimit: 1000, selftest: selfTest(), bot: null };
+  const res = { ok: true, token: !!token, airlabs: !!getAirlabsKey(), gemini: !!getGeminiKey(), airlabsUsed: q.n, airlabsLimit: 1000, selftest: selfTest(), bot: null };
   const last = Number(PropertiesService.getScriptProperties().getProperty('tick')) || 0;
   res.tickMinAgo = last ? Math.round((Date.now() - last) / 60000) : null; // сколько минут назад сработала проверка напоминаний
   if (token) {
@@ -47,6 +47,7 @@ function doGet() {
 function out(obj) { return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON); }
 function getToken() { return (PropertiesService.getScriptProperties().getProperty('BOT_TOKEN') || '').trim(); }
 function getAirlabsKey() { return (PropertiesService.getScriptProperties().getProperty('AIRLABS_KEY') || '').trim(); }
+function getGeminiKey() { return (PropertiesService.getScriptProperties().getProperty('GEMINI_KEY') || '').trim(); }
 
 function send(req) {
   const token = getToken();
@@ -211,18 +212,33 @@ function hookReply(e) {
   try {
     const secret = PropertiesService.getScriptProperties().getProperty('HOOK_SECRET');
     if (!secret || e.parameter.hook !== secret) return done;
-    const up = JSON.parse(e.postData.contents), m = up.message;
-    if (!m || !m.chat) return done;
+    const up = JSON.parse(e.postData.contents);
     // Telegram повторяет сообщение, если не дождался ответа: на каждое отвечаем один раз.
     const cache = CacheService.getScriptCache(), key = 'u' + up.update_id;
     if (cache.get(key)) return done;
     cache.put(key, '1', 3600);
+    if (up.callback_query) { hookCallback(up.callback_query); return done; }
+    const m = up.message;
+    if (!m || !m.chat) return done;
     if (m.chat.type === 'group' || m.chat.type === 'supergroup') { hookGroup(m); return done; }
     if (m.chat.type !== 'private') return done;
+    const chat = String(m.chat.id);
+    const tgFile = extractTgFile(m);
+    if (tgFile) {
+      const uTrip = findUserTrip(chat);
+      if (!uTrip) {
+        tg('sendMessage', { chat_id: chat, reply_to_message_id: m.message_id,
+          text: 'Пока не знаю, к какой поездке крепить файл. Открой поездку через бота (или включи 🔔 Напоминания в приложении), а потом снова пришли файл сюда.',
+          reply_markup: JSON.stringify({ inline_keyboard: [[{ text: '🧭 Мои поездки', web_app: { url: SITE + '?home' } }]] }) });
+        return done;
+      }
+      handleIncomingFile(m, tgFile, chat, uTrip, false);
+      return done;
+    }
     const txt = String(m.text || '').trim();
     const start = /^\/start(?:@\w+)?(?:\s+(\S+))?/.exec(txt);
     const trip = start && start[1] && TRIP_RE.test(start[1]) ? start[1] : '';
-    const chat = String(m.chat.id);
+    if (trip) props().setProperty('u:' + chat, trip);
     const cmdM = /^\/(route|next|today|notify|debts|flights|offline|trip)(?:@\w+)?(?:\s+(\S+))?$/i.exec(txt);
     if (cmdM) { hookPrivateCmd(cmdM[1].toLowerCase(), chat, (cmdM[2] || '').toLowerCase()); return done; }
     if (start && !trip) { sendHello(chat); return done; }
@@ -523,6 +539,17 @@ function handleCmd(cmd, chat, trip, sub, isGroup, arg) {
 }
 function hookGroup(m) {
   const txt = String(m.text || '').trim(), chat = String(m.chat.id);
+  const tgFile = extractTgFile(m);
+  if (tgFile) {
+    const gTrip = props().getProperty('g:' + chat);
+    if (!gTrip) return;
+    const cap = resolveCaption(m);
+    const isReplyToBot = !!(m.reply_to_message && m.reply_to_message.from && m.reply_to_message.from.is_bot);
+    const tagged = /@ana7_travel_bot/i.test(cap) || /#(билет|бронь|док|документ|файл|ваучер|страховка|посадочный|чек|ticket|booking)/i.test(cap) || isReplyToBot;
+    // В групповом чате PDF ловим автоматически; фото/скрины — только по упоминанию бота, тегу или ответу боту.
+    if (tgFile.isPdf || tagged) handleIncomingFile(m, tgFile, chat, gTrip, true);
+    return;
+  }
   if (!txt || txt.charAt(0) !== '/') return;
   const conn = /^\/(?:start|connect)(?:@\w+)?\s+(.+)/i.exec(txt);
   if (conn) {
@@ -536,7 +563,7 @@ function hookGroup(m) {
     st.nx = 0;
     subsSave(trip, st);
     props().setProperty('g:' + chat, trip);
-    const pj = pushGroupMsg(chat, trip, '✅ Чат подключён к поездке «' + (d.meta.title || 'Поездка') + '»!\n\nКоманды в чате:\n• /route — весь маршрут (города, даты, вылеты)\n• /next — ближайшие переезды и заселения\n• /today — что запланировано сегодня\n• /notify — какие уведомления придут следующими\n• /debts — кто кому сколько должен\n• /offline — инструкция как сделать офлайн\n• /trip — открыть поездку');
+    const pj = pushGroupMsg(chat, trip, '✅ Чат подключён к поездке «' + (d.meta.title || 'Поездка') + '»!\n\nКоманды в чате:\n• /route — ближайшие города (/route all — весь)\n• /next — ближайшие переезды и заселения\n• /flights — статус и задержки рейсов\n• /today — что запланировано сегодня\n• /notify — какие уведомления придут следующими\n• /debts — кто кому сколько должен\n• /offline — инструкция как сделать офлайн\n• /trip — открыть поездку\n\n📎 Все PDF-файлы в чате (билеты, посадочные, страховки) я сам прикреплю к нужной точке поездки. Фото/скрины — с подписью @Ana7_Travel_bot (или просто кидай в личку боту).');
     if (pj && pj.ok && pj.result && pj.result.message_id) tg('pinChatMessage', { chat_id: chat, message_id: pj.result.message_id, disable_notification: 'true' });
     return;
   }
@@ -559,6 +586,18 @@ function hookGroup(m) {
   handleCmd(cmdM[1].toLowerCase(), chat, trip, st.g, true, (cmdM[2] || '').toLowerCase());
 }
 
+function findUserTrip(chat) {
+  const all = props().getProperties();
+  const keys = Object.keys(all);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    if (key.slice(0, 2) !== 'n:') continue;
+    let st; try { st = JSON.parse(all[key]); } catch (err) { continue; }
+    if (st && st.u && st.u[chat]) return key.slice(2);
+  }
+  const saved = all['u:' + chat] || '';
+  return TRIP_RE.test(saved) ? saved : '';
+}
 function hookPrivateCmd(cmd, chat, arg) {
   const all = props().getProperties(), found = [];
   Object.keys(all).forEach(function (key) {
@@ -567,11 +606,386 @@ function hookPrivateCmd(cmd, chat, arg) {
     if (st && st.u && st.u[chat]) found.push({ trip: key.slice(2), sub: st.u[chat] });
   });
   if (!found.length) {
+    const saved = all['u:' + chat] || '';
+    if (TRIP_RE.test(saved)) { handleCmd(cmd, chat, saved, null, false, arg); return; }
     tg('sendMessage', { chat_id: chat, text: 'Пока не вижу твоей активной поездки. Открой поездку и включи 🔔 Напоминания в шапке — тогда все команды заработают и в личке.',
       reply_markup: JSON.stringify({ inline_keyboard: [[{ text: '🧭 Мои поездки', web_app: { url: SITE + '?home' } }]] }) });
     return;
   }
   handleCmd(cmd, chat, found[0].trip, found[0].sub, false, arg);
+}
+
+/* ---------------- приём файлов из чата и AI-распознавание ----------------
+ * Принимает PDF и фото (в личке — любые; в группе — PDF автоматически, фото по @Ana7_Travel_bot или тегу #билет/#бронь).
+ * Если задан GEMINI_KEY в ScriptProperties, распознаёт документ через Gemini 2.5 Flash (с thinkingBudget: 0),
+ * иначе использует эвристику по имени файла, номеру рейса и PNR. При уверенности крепит к рейсу/жилью,
+ * иначе кладёт в «Общие файлы» (notes). Под ответом всегда есть кнопки «В другое место» и «Убрать».
+ */
+const USER_ALIAS = { nikita: 'Никита', diana: 'Диана', stas: 'Стас', stanislav: 'Стас', marina: 'Марина', frolov: 'Фролов' };
+function genUid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+function fbPut(trip, path, val) {
+  return UrlFetchApp.fetch(DB + '/trips/' + trip + '/' + path + '.json', { method: 'put', contentType: 'application/json', payload: JSON.stringify(val), muteHttpExceptions: true });
+}
+function fbPatch(trip, path, val) {
+  return UrlFetchApp.fetch(DB + '/trips/' + trip + '/' + path + '.json', { method: 'patch', contentType: 'application/json', payload: JSON.stringify(val), muteHttpExceptions: true });
+}
+function fbDel(trip, path) {
+  return UrlFetchApp.fetch(DB + '/trips/' + trip + '/' + path + '.json', { method: 'delete', muteHttpExceptions: true });
+}
+function fbLog(trip, by, items) {
+  if (!items || !items.length) return;
+  const at = Date.now(), key = 'L' + ('00000000000000' + at).slice(-14) + Math.random().toString(36).slice(2, 6);
+  fbPut(trip, 'log/' + key, { at: at, by: by || 'Бот', items: items });
+}
+function resolveCaption(m) {
+  let cap = String(m.caption || '').trim();
+  const mg = m.media_group_id ? 'mg:' + m.media_group_id : '';
+  if (mg) {
+    const cache = CacheService.getScriptCache();
+    if (cap) cache.put(mg, cap, 120);
+    else cap = cache.get(mg) || '';
+  }
+  return cap;
+}
+function extractTgFile(m) {
+  if (m.document) {
+    const doc = m.document, mime = String(doc.mime_type || '').toLowerCase(), name = String(doc.file_name || '');
+    const isPdf = mime === 'application/pdf' || /\.pdf$/i.test(name);
+    const isImg = /^image\/(jpe?g|png|webp|gif)$/.test(mime) || /\.(jpe?g|png|webp)$/i.test(name);
+    if (!isPdf && !isImg) return null;
+    return { fileId: doc.file_id, name: name || (isPdf ? 'document.pdf' : 'image.jpg'), mime: isPdf ? 'application/pdf' : (mime || 'image/jpeg'), isPdf: isPdf, size: Number(doc.file_size || 0) };
+  }
+  if (Array.isArray(m.photo) && m.photo.length) {
+    let pick = m.photo[m.photo.length - 1];
+    for (let i = m.photo.length - 1; i >= 0; i--) { if ((m.photo[i].file_size || 0) <= 2500000) { pick = m.photo[i]; break; } }
+    return { fileId: pick.file_id, name: 'photo_' + Utilities.formatDate(new Date(), 'UTC', 'MMdd_HHmm') + '.jpg', mime: 'image/jpeg', isPdf: false, size: Number(pick.file_size || 0) };
+  }
+  return null;
+}
+function senderName(from, people) {
+  const ppl = Array.isArray(people) ? people : [];
+  if (!from) return '';
+  const cands = [from.first_name, from.last_name, from.username].filter(Boolean);
+  for (let i = 0; i < cands.length; i++) {
+    const l = String(cands[i]).trim().toLowerCase();
+    for (let j = 0; j < ppl.length; j++) if (String(ppl[j]).toLowerCase() === l) return ppl[j];
+    if (USER_ALIAS[l] && ppl.indexOf(USER_ALIAS[l]) >= 0) return USER_ALIAS[l];
+  }
+  return String(from.first_name || '').trim();
+}
+function cleanObj(o) {
+  const r = {};
+  Object.keys(o || {}).forEach(function (k) { if (o[k] !== undefined && o[k] !== '' && o[k] !== null) r[k] = o[k]; });
+  return r;
+}
+function tripSummaryForAi(d) {
+  const stops = Object.keys(d.stops || {}).map(function (id) { const s = d.stops[id]; return s ? (s.city + ' (' + (s.from || '') + '..' + (s.to || '') + ')') : ''; }).filter(Boolean);
+  const trs = Object.keys(d.transport || {}).map(function (id) {
+    const t = d.transport[id]; if (!t) return '';
+    return id + ' | ' + (t.depart || '') + ' | ' + (t.from || '') + ' -> ' + (t.to || '') + (t.number ? ' | ' + t.number : '') + (t.confirmation ? ' | PNR:' + t.confirmation : '') + (t.who && t.who.length ? ' | ' + t.who.join(',') : '');
+  }).filter(Boolean);
+  const sts = Object.keys(d.stays || {}).map(function (id) {
+    const s = d.stays[id]; if (!s) return '';
+    return id + ' | ' + (s.checkin || '') + '..' + (s.checkout || '') + ' | ' + (s.city || '') + ' | ' + (s.name || '') + (s.confirmation ? ' | №:' + s.confirmation : '');
+  }).filter(Boolean);
+  return 'Участники: ' + ((d.meta && d.meta.people) || []).join(', ')
+    + '\nГорода маршрута:\n' + (stops.join('\n') || 'нет')
+    + '\nБилеты/переезды (transport):\n' + (trs.join('\n') || 'нет')
+    + '\nЖильё (stays):\n' + (sts.join('\n') || 'нет');
+}
+function classifyFileWithGemini(b64, mime, fileNameStr, caption, by, d) {
+  const key = getGeminiKey();
+  if (!key) return null;
+  const prompt = [
+    'Ты классификатор документов путешествия. Посмотри прикреплённый документ (PDF или фото) и сопоставь его с поездкой.',
+    tripSummaryForAi(d),
+    'Файл: ' + fileNameStr + (caption ? ' | Подпись: ' + caption : '') + (by ? ' | Отправил: ' + by : ''),
+    '',
+    'Верни СТРОГО JSON-объект без лишнего текста:',
+    '{',
+    '  "sec": "transport" | "stays" | "notes",',
+    '  "id": "точное id из списка transport или stays, либо пустая строка если sec=notes",',
+    '  "confidence": "high" | "medium" | "low",',
+    '  "date": "YYYY-MM-DD (дата перелёта/посадки/заезда/начала действия документа, НЕ дата покупки; или пусто)",',
+    '  "city": "название города из списка городов маршрута, если относится к городу, иначе пусто",',
+    '  "title": "короткое понятное название на русском (до 55 символов), напр. Посадочный SL 525 · Никита или Страховка · Диана",',
+    '  "pnr": "код брони/PNR заглавными если чётко виден, иначе пусто",',
+    '  "passenger": "имя из списка Участники если документ явно на одного участника, иначе пусто",',
+    '  "kind": "boarding" | "ticket" | "stay" | "insurance" | "visa" | "receipt" | "other"',
+    '}',
+    'Правила:',
+    '- Выбирай sec="transport" и id ТОЛЬКО если рейс/паром/маршрут/дата из документа явно совпадают с этой строкой transport.',
+    '- Выбирай sec="stays" и id ТОЛЬКО если отель/жильё или город+даты заезда явно совпадают с этой строкой stays.',
+    '- Если это страховка, виза, eSIM, паспорт, чек, справка, или билет/отель, которого НЕТ в списке, либо не уверен — ставь sec="notes", id="".',
+    '- Учитывай транслитерацию фамилий и имён (NAZAROV/NIKITA=Никита, IVANOVA/DIANA=Диана, KHRUSTALEV/STANISLAV=Стас, KOSTANYAN/MARINA=Марина).'
+  ].join('\n');
+  const body = {
+    contents: [{ parts: [{ inline_data: { mime_type: mime, data: b64 } }, { text: prompt }] }],
+    generationConfig: { responseMimeType: 'application/json', thinkingConfig: { thinkingBudget: 0 }, temperature: 0.1, maxOutputTokens: 350 }
+  };
+  const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+  for (let i = 0; i < models.length; i++) {
+    try {
+      const r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + models[i] + ':generateContent?key=' + encodeURIComponent(key), {
+        method: 'post', contentType: 'application/json', payload: JSON.stringify(body), muteHttpExceptions: true
+      });
+      const code = r.getResponseCode();
+      if (code === 429 || code === 503) continue;
+      if (code !== 200) { console.log('gemini ' + models[i] + ' http ' + code); return null; }
+      const j = JSON.parse(r.getContentText());
+      let txt = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts && j.candidates[0].content.parts[0] && j.candidates[0].content.parts[0].text;
+      if (!txt) continue;
+      txt = String(txt).replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+      const parsed = JSON.parse(txt);
+      if (parsed && typeof parsed === 'object') return parsed;
+    } catch (err) { console.log('gemini err: ' + String(err).slice(0, 80)); }
+  }
+  return null;
+}
+function classifyFileFallback(fileNameStr, caption, d) {
+  const hay = (String(fileNameStr || '') + ' ' + String(caption || '')).toUpperCase();
+  const hayFlat = hay.replace(/[\s\-_]/g, '');
+  const trIds = Object.keys(d.transport || {});
+  for (let i = 0; i < trIds.length; i++) {
+    const id = trIds[i], t = d.transport[id]; if (!t) continue;
+    const num = String(t.number || '').replace(/[\s\-]/g, '').toUpperCase();
+    const pnr = String(t.confirmation || '').trim().toUpperCase();
+    if ((num.length >= 4 && hayFlat.indexOf(num) >= 0) || (pnr.length >= 5 && hay.indexOf(pnr) >= 0)) {
+      return { sec: 'transport', id: id, confidence: 'high', date: String(t.depart || '').slice(0, 10), title: String(fileNameStr || '').replace(/\.[^.]+$/, ''), kind: 'ticket' };
+    }
+  }
+  const stIds = Object.keys(d.stays || {});
+  for (let i = 0; i < stIds.length; i++) {
+    const id = stIds[i], s = d.stays[id]; if (!s) continue;
+    const pnr = String(s.confirmation || '').trim().toUpperCase();
+    if (pnr.length >= 5 && hay.indexOf(pnr) >= 0) {
+      return { sec: 'stays', id: id, confidence: 'high', date: String(s.checkin || ''), title: String(fileNameStr || '').replace(/\.[^.]+$/, ''), kind: 'stay' };
+    }
+  }
+  return { sec: 'notes', id: '', confidence: 'low', date: '', city: '', title: String(caption || fileNameStr || 'Документ').replace(/@ana7_travel_bot/ig, '').replace(/#\S+/g, '').trim().slice(0, 60) || 'Документ', kind: 'other' };
+}
+function fileTargetLabel(d, sec, id) {
+  if (sec === 'transport' && d.transport && d.transport[id]) {
+    const t = d.transport[id], g = GO[t.type] || GO.other;
+    const dt = t.depart ? dayTxt(String(t.depart).slice(0, 10)) : '';
+    return g[0] + ' <b>' + escH(cityOf(t.from)) + ' → ' + escH(cityOf(t.to)) + '</b>' + (dt || t.number ? ' (' + [dt, t.number ? escH(t.number) : ''].filter(Boolean).join(', ') + ')' : '');
+  }
+  if (sec === 'stays' && d.stays && d.stays[id]) {
+    const s = d.stays[id];
+    const dt = s.checkin ? dayTxt(s.checkin) : '';
+    return '🏨 <b>' + escH(s.name || s.city || 'Жильё') + '</b>' + (dt ? ' (' + dt + ')' : '');
+  }
+  return '📂 <b>Общие файлы</b>';
+}
+function fileActionKeyboard(trip, fid, isNote, isGroup) {
+  const openBtn = isGroup
+    ? { text: '🧭 Открыть файл', url: 'https://t.me/Ana7_Travel_bot?startapp=' + trip + '__f_' + fid }
+    : { text: '🧭 Открыть файл', web_app: { url: SITE + '?t=' + trip + '&f=' + fid } };
+  const moveLbl = isNote ? '📌 Привязать к билету/жилью' : '🔄 В другое место';
+  return JSON.stringify({ inline_keyboard: [
+    [{ text: moveLbl, callback_data: 'fm|' + fid }, { text: '🗑 Убрать', callback_data: 'fd|' + fid }],
+    [openBtn]
+  ] });
+}
+function handleIncomingFile(m, tgFile, chat, trip, isGroup) {
+  if (tgFile.size > 4 * 1024 * 1024) {
+    tg('sendMessage', { chat_id: chat, reply_to_message_id: m.message_id, text: '⚠️ Файл больше 4 МБ — слишком тяжёлый для офлайн-кэша. Сожми PDF или пришли скриншот.' });
+    return;
+  }
+  const gf = tg('getFile', { file_id: tgFile.fileId });
+  if (!gf.ok || !gf.result || !gf.result.file_path) {
+    tg('sendMessage', { chat_id: chat, reply_to_message_id: m.message_id, text: 'Не удалось скачать файл из Telegram. Попробуй отправить ещё раз.' });
+    return;
+  }
+  let bytes;
+  try {
+    const dl = UrlFetchApp.fetch('https://api.telegram.org/file/bot' + getToken() + '/' + gf.result.file_path, { muteHttpExceptions: true });
+    if (dl.getResponseCode() !== 200) throw new Error('http ' + dl.getResponseCode());
+    bytes = dl.getBlob().getBytes();
+  } catch (err) {
+    tg('sendMessage', { chat_id: chat, reply_to_message_id: m.message_id, text: 'Не удалось забрать файл из Telegram.' });
+    return;
+  }
+  const b64 = Utilities.base64Encode(bytes);
+  const dataUrl = 'data:' + tgFile.mime + ';base64,' + b64;
+  if (dataUrl.length >= 5900000) {
+    tg('sendMessage', { chat_id: chat, reply_to_message_id: m.message_id, text: '⚠️ Файл слишком большой (макс. ~4 МБ).' });
+    return;
+  }
+  const d = tripData(trip);
+  if (!d.meta) { tg('sendMessage', { chat_id: chat, reply_to_message_id: m.message_id, text: 'Поездка не найдена.' }); return; }
+  const cap = resolveCaption(m);
+  const by = senderName(m.from, d.meta.people) || 'Участник';
+  const ai = classifyFileWithGemini(b64, tgFile.mime, tgFile.name, cap, by, d) || classifyFileFallback(tgFile.name, cap, d);
+  const docDate = /^\d{4}-\d\d-\d\d$/.test(String(ai.date || '')) ? String(ai.date) : '';
+  const cleanTitle = String(ai.title || '').trim().slice(0, 80) || String(tgFile.name || 'Документ').replace(/\.[^.]+$/, '');
+  const now = Date.now(), fid = genUid();
+  const displayName = cleanTitle + (tgFile.isPdf ? '.pdf' : '.jpg');
+  const fileMeta = cleanObj({ name: displayName, type: tgFile.mime, by: by, at: now, docDate: docDate || undefined, kind: ai.kind || undefined });
+
+  const rSave = fbPut(trip, 'files/' + fid, Object.assign({ data: dataUrl }, fileMeta));
+  if (rSave.getResponseCode() !== 200) {
+    tg('sendMessage', { chat_id: chat, reply_to_message_id: m.message_id, text: 'Ошибка сохранения файла в базу (' + rSave.getResponseCode() + ').' });
+    return;
+  }
+
+  let destSec = 'notes', destId = '';
+  const validTr = ai.sec === 'transport' && ai.id && d.transport && d.transport[ai.id];
+  const validSt = ai.sec === 'stays' && ai.id && d.stays && d.stays[ai.id];
+  if ((validTr || validSt) && (ai.confidence === 'high' || ai.confidence === 'medium')) {
+    destSec = ai.sec;
+    destId = ai.id;
+    // Атомарная запись только по ключу files/<fid>, чтобы параллельные загрузки не затирали друг друга.
+    fbPut(trip, destSec + '/' + destId + '/files/' + fid, fileMeta);
+    const patch = { updatedAt: now, updatedBy: by };
+    const curRec = d[destSec][destId];
+    if (curRec.status === 'todo') patch.status = 'booked';
+    const pnr = String(ai.pnr || '').trim().toUpperCase();
+    if (destSec === 'transport' && /^[A-Z0-9]{5,8}$/.test(pnr) && !curRec.confirmation && !(curRec.pnrs && Object.keys(curRec.pnrs).length)) {
+      patch.confirmation = pnr;
+    }
+    fbPatch(trip, destSec + '/' + destId, patch);
+    fbLog(trip, by, [{ sec: destSec, id: destId, op: 'edit', t: destSec === 'transport' ? (cityOf(curRec.from) + ' → ' + cityOf(curRec.to)) : (curRec.name || curRec.city || 'Жильё'), ch: [['files', null, cleanObj({ [fid]: fileMeta })]] }]);
+  } else {
+    destSec = 'notes';
+    destId = genUid();
+    const stopCities = Object.keys(d.stops || {}).map(function (k) { return d.stops[k] && d.stops[k].city; }).filter(Boolean);
+    const matchedCity = stopCities.find(function (c) { return norm(c) === norm(ai.city || ''); }) || '';
+    const noteObj = cleanObj({
+      text: cleanTitle,
+      city: matchedCity || undefined,
+      docDate: docDate || undefined,
+      kind: ai.kind || undefined,
+      fromBot: true,
+      author: by,
+      files: { [fid]: fileMeta },
+      createdAt: now,
+      updatedAt: now,
+      updatedBy: by
+    });
+    fbPut(trip, 'notes/' + destId, noteObj);
+    fbLog(trip, by, [{ sec: 'notes', id: destId, op: 'add', t: cleanTitle }]);
+  }
+
+  const targetLbl = fileTargetLabel(d, destSec, destId);
+  const subParts = [];
+  if (cleanTitle) subParts.push(escH(cleanTitle));
+  if (docDate && destSec === 'notes') subParts.push(dayTxt(docDate));
+  if (ai.pnr && destSec === 'notes') subParts.push('PNR: ' + escH(String(ai.pnr).toUpperCase()));
+  const text = (destSec === 'notes' ? '📎 Сохранил в ' + targetLbl : '📎 Прикрепил к ' + targetLbl)
+    + (subParts.length ? '\n<i>' + subParts.join(' · ') + '</i>' : '');
+  tg('sendMessage', {
+    chat_id: chat,
+    reply_to_message_id: m.message_id,
+    text: text,
+    parse_mode: 'HTML',
+    reply_markup: fileActionKeyboard(trip, fid, destSec === 'notes', isGroup)
+  });
+}
+function findFileLocation(trip, fid) {
+  const secs = ['transport', 'stays', 'notes', 'expenses', 'places'];
+  const rs = UrlFetchApp.fetchAll(secs.map(function (x) { return { url: DB + '/trips/' + trip + '/' + x + '.json', muteHttpExceptions: true }; }));
+  const found = [], all = {};
+  secs.forEach(function (sec, i) {
+    const obj = rs[i].getResponseCode() === 200 ? (JSON.parse(rs[i].getContentText()) || {}) : {};
+    all[sec] = obj;
+    Object.keys(obj).forEach(function (id) {
+      if (obj[id] && obj[id].files && obj[id].files[fid]) found.push({ sec: sec, id: id, rec: obj[id], meta: obj[id].files[fid] });
+    });
+  });
+  return { found: found, all: all };
+}
+function hookCallback(cq) {
+  const dataStr = String(cq.data || ''), msg = cq.message;
+  if (!msg || !msg.chat) { tg('answerCallbackQuery', { callback_query_id: cq.id }); return; }
+  const chat = String(msg.chat.id), isGroup = msg.chat.type === 'group' || msg.chat.type === 'supergroup';
+  const trip = isGroup ? props().getProperty('g:' + chat) : findUserTrip(chat);
+  if (!trip) { tg('answerCallbackQuery', { callback_query_id: cq.id, text: 'Поездка не найдена' }); return; }
+  const parts = dataStr.split('|'), act = parts[0], fid = parts[1];
+  if (!FILE_RE.test(fid || '')) { tg('answerCallbackQuery', { callback_query_id: cq.id }); return; }
+
+  const loc = findFileLocation(trip, fid);
+  const d = { transport: loc.all.transport || {}, stays: loc.all.stays || {}, notes: loc.all.notes || {} };
+
+  if (act === 'fm') {
+    const rows = [];
+    const trs = Object.keys(d.transport).map(function (id) { return Object.assign({ id: id }, d.transport[id]); })
+      .sort(function (a, b) { return String(a.depart || '9').localeCompare(String(b.depart || '9')); });
+    trs.slice(0, 16).forEach(function (t) {
+      const dt = t.depart ? dayTxt(String(t.depart).slice(0, 10)) + ' ' : '';
+      const g = (GO[t.type] || GO.other)[0];
+      rows.push([{ text: (g + ' ' + dt + cityOf(t.from) + ' → ' + cityOf(t.to) + (t.number ? ' · ' + t.number : '')).slice(0, 60), callback_data: 'ft|' + fid + '|t|' + t.id }]);
+    });
+    const sts = Object.keys(d.stays).map(function (id) { return Object.assign({ id: id }, d.stays[id]); })
+      .sort(function (a, b) { return String(a.checkin || '9').localeCompare(String(b.checkin || '9')); });
+    sts.slice(0, 12).forEach(function (s) {
+      const dt = s.checkin ? dayTxt(s.checkin) + ' ' : '';
+      rows.push([{ text: ('🏨 ' + dt + (s.name || s.city || 'Жильё')).slice(0, 60), callback_data: 'ft|' + fid + '|s|' + s.id }]);
+    });
+    rows.push([{ text: '📂 В общие файлы (Заметки)', callback_data: 'ft|' + fid + '|n' }]);
+    rows.push([{ text: '↩ Назад', callback_data: 'fb|' + fid }]);
+    tg('editMessageReplyMarkup', { chat_id: chat, message_id: msg.message_id, reply_markup: JSON.stringify({ inline_keyboard: rows }) });
+    tg('answerCallbackQuery', { callback_query_id: cq.id, text: 'Выбери, куда прикрепить' });
+    return;
+  }
+
+  if (act === 'fb') {
+    const cur = loc.found[0];
+    tg('editMessageReplyMarkup', { chat_id: chat, message_id: msg.message_id, reply_markup: fileActionKeyboard(trip, fid, !cur || cur.sec === 'notes', isGroup) });
+    tg('answerCallbackQuery', { callback_query_id: cq.id });
+    return;
+  }
+
+  if (act === 'fd') {
+    loc.found.forEach(function (f) {
+      if (f.sec === 'notes' && f.rec.fromBot && Object.keys(f.rec.files || {}).length <= 1) fbDel(trip, 'notes/' + f.id);
+      else fbDel(trip, f.sec + '/' + f.id + '/files/' + fid);
+    });
+    tg('editMessageText', { chat_id: chat, message_id: msg.message_id, text: '🗑 Файл убран из поездки.' });
+    tg('answerCallbackQuery', { callback_query_id: cq.id, text: 'Убрано' });
+    return;
+  }
+
+  if (act === 'ft') {
+    const tgtCode = parts[2], tgtId = parts[3] || '';
+    const tgtSec = tgtCode === 't' ? 'transport' : tgtCode === 's' ? 'stays' : 'notes';
+    if (tgtSec !== 'notes' && !(d[tgtSec] && d[tgtSec][tgtId])) {
+      tg('answerCallbackQuery', { callback_query_id: cq.id, text: 'Карточка не найдена' }); return;
+    }
+    let meta = loc.found[0] ? loc.found[0].meta : null;
+    if (!meta) {
+      const fObj = getJson(DB + '/trips/' + trip + '/files/' + fid + '.json');
+      if (!fObj) { tg('answerCallbackQuery', { callback_query_id: cq.id, text: 'Файл не найден' }); return; }
+      meta = cleanObj({ name: fObj.name || 'Документ', type: fObj.type || 'application/pdf', by: fObj.by, at: fObj.at || Date.now(), docDate: fObj.docDate });
+    }
+    // Убираем со старого места
+    loc.found.forEach(function (f) {
+      if (f.sec === tgtSec && f.id === tgtId) return;
+      if (f.sec === 'notes' && f.rec.fromBot && Object.keys(f.rec.files || {}).length <= 1) fbDel(trip, 'notes/' + f.id);
+      else fbDel(trip, f.sec + '/' + f.id + '/files/' + fid);
+    });
+    const now = Date.now(), by = String((cq.from && cq.from.first_name) || meta.by || 'Участник');
+    if (tgtSec === 'notes') {
+      const alreadyNote = loc.found.find(function (f) { return f.sec === 'notes'; });
+      if (!alreadyNote) {
+        const nid = genUid(), title = String(meta.name || 'Документ').replace(/\.[^.]+$/, '');
+        fbPut(trip, 'notes/' + nid, cleanObj({ text: title, docDate: meta.docDate || undefined, fromBot: true, author: meta.by || by, files: { [fid]: meta }, createdAt: now, updatedAt: now, updatedBy: by }));
+      }
+    } else {
+      fbPut(trip, tgtSec + '/' + tgtId + '/files/' + fid, meta);
+      const patch = { updatedAt: now, updatedBy: by };
+      if (d[tgtSec][tgtId].status === 'todo') patch.status = 'booked';
+      fbPatch(trip, tgtSec + '/' + tgtId, patch);
+    }
+    const lbl = fileTargetLabel(d, tgtSec, tgtId);
+    const titleStr = String(meta.name || '').replace(/\.[^.]+$/, '');
+    tg('editMessageText', {
+      chat_id: chat, message_id: msg.message_id, parse_mode: 'HTML',
+      text: '✅ Перенесено в ' + lbl + (titleStr ? '\n<i>' + escH(titleStr) + '</i>' : ''),
+      reply_markup: fileActionKeyboard(trip, fid, tgtSec === 'notes', isGroup)
+    });
+    tg('answerCallbackQuery', { callback_query_id: cq.id, text: 'Перенесено' });
+  }
 }
 
 // Проверка приветствия без отправки: картинка открывается с сайта, текст влезает в подпись к фото (до 1024 знаков).
@@ -588,7 +1002,7 @@ function setupHook() {
   let secret = props.getProperty('HOOK_SECRET');
   if (!secret) { secret = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, ''); props.setProperty('HOOK_SECRET', secret); }
   // старые неотвеченные «Запустить» сбрасываем, чтобы бот не ответил на них разом
-  show('приём сообщений', tg('setWebhook', { url: EXEC_URL + '?hook=' + secret, allowed_updates: JSON.stringify(['message']), drop_pending_updates: 'true' }));
+  show('приём сообщений', tg('setWebhook', { url: EXEC_URL + '?hook=' + secret, allowed_updates: JSON.stringify(['message', 'callback_query']), drop_pending_updates: 'true' }));
   show('команды', tg('setMyCommands', { commands: JSON.stringify([
     { command: 'route', description: 'Ближайшие города маршрута (/route all — весь)' },
     { command: 'next', description: 'Ближайшие перелёты и заселения' },
