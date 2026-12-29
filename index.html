@@ -1781,7 +1781,7 @@ function renderSummary() {
   sumRows.forEach((r, i) => {
     if (r.kind === 'mark') { h += markHtml(r); return; }
     const n = stayNights(r), open = openRow === i, isSub = r.kind === 'extra' || r.kind === 'gap';
-    const label = (r.kind === 'extra' ? `↳ ${esc(r.stay?.name || r.to)}` : r.kind === 'gap' ? `↳ <span style="color:var(--warn)">${esc(r.to)}: нет жилья</span> <span class="muted" style="font-size:12px">до ${dm(r.gap.to)}</span>` : `${esc(r.from)} → ${esc(r.to)}`) + (r.kind === 'home' && someoneOut(r) ? ` <span class="spp">${r.ppl.map(av).join('')}</span>` : '');
+    const label = (r.kind === 'extra' ? `↳ ${esc(r.stay?.name || r.to)}` : r.kind === 'gap' ? `↳ <span style="color:var(--warn)">${esc(r.to)}: нет жилья</span>` : `${esc(r.from)} → ${esc(r.to)}`) + (r.kind === 'home' && someoneOut(r) ? ` <span class="spp">${r.ppl.map(av).join('')}</span>` : '');
     const te = isSub ? null : tEff(r), se = r.kind === 'home' || r.ns ? null : sEff(r);
     h += `<div class="srow ${r.lane ? 'inl' : ''} ${isSub ? 'sub' : ''} ${r.kind === 'home' && someoneOut(r) ? 'home' : ''} ${open ? 'open' : ''}" data-row="${i}" ${r.lane ? `style="--lc:${LCOL[r.lane % LCOL.length]}"` : ''}><span class="sd">${dm(r.date)}${r.mis ? '<span title="Дата билета не совпадает с маршрутом" style="color:var(--warn)">!</span>' : ''}</span><span class="sn">${label}</span>
       <span>${te ? `<button class="tgb ${te.st} ${te.p ? 'pend' : ''}" data-tt="${i}" aria-label="Билет">${te.st === 'part' ? `${te.n}/${rPpl(r).length}` : tagIcon(r)}</button>` : ''}</span>
@@ -2936,7 +2936,7 @@ function renderBook() {
         <div class="card" style="padding:8px 8px 4px">${bookHint()}<div class="bhd"><span>заезд</span><span>жильё</span><span>ночей</span><span>бронь</span></div>`;
       items.forEach(({ x, g }) => {
         if (g) {
-          h += `<div class="brow gap" data-addstay="${esc(g.city)}|${g.from}|${g.to}"><span class="sd">${dm(g.from)}</span><span class="sn"><i class="bdot" style="--c:${cityColor(g.city)}"></i>${esc(g.city)}: нет жилья <span class="muted" style="font-size:12px">до ${dm(g.to)}</span></span><span class="ball">${g.nights}н</span>${tag('no', '＋')}</div>`; return; }
+          h += `<div class="brow gap" data-addstay="${esc(g.city)}|${g.from}|${g.to}"><span class="sd">${dm(g.from)}</span><span class="sn"><i class="bdot" style="--c:${cityColor(g.city)}"></i>${esc(g.city)}: нет жилья</span><span class="ball">${g.nights}н</span>${tag('no', '＋')}</div>`; return; }
         const k = 's:' + x.id, open = bookOpen === k, n = x.checkin && x.checkout ? daysBetween(x.checkin, x.checkout) : 0, past = (x.checkout || '9') < today;
         h += `<div class="brow ${open ? 'open' : ''} ${past ? 'past' : ''}" data-brow="${k}"><span class="sd">${dm(x.checkin) || '—'}</span>
           <span class="sn"><i class="bdot" style="--c:${cityColor(x.city)}"></i>${esc(x.name || x.city || 'Жильё')}</span><span class="ball">${n ? n + 'н' : ''}</span>${x.status === 'todo' ? tag('no', 'ищем') : tag('on', 'есть')}<i class="bchev"></i></div>`;
