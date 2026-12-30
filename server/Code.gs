@@ -1398,6 +1398,187 @@ function tick() {
     });
   } finally { lock.releaseLock(); }
 }
+const EDIT_FL = {
+  city: 'город', country: 'страна', from: 'приезд', to: 'отъезд', who: 'кто', checkin: 'заезд', checkout: 'выезд', status: 'статус',
+  name: 'название', link: 'ссылка', address: 'адрес', confirmation: 'бронь', price: 'цена', paid: 'оплата', phone: 'телефон',
+  notes: 'заметки', type: 'тип', depart: 'вылет/выезд', arrive: 'прибытие', number: 'рейс', carrier: 'перевозчик', seats: 'места',
+  pnrs: 'коды брони', files: 'файлы', lat: 'координаты', mapUrl: 'карта', text: 'текст', url: 'ссылка', day: 'день', time: 'время',
+  cat: 'категория', done: 'сделано', title: 'название', start: 'начало', end: 'конец', people: 'участники', note: 'комментарий',
+  payer: 'кто платил', recv: 'кому', ppl: 'за кого', amount: 'сумма', cur: 'валюта', rate: 'курс', split: 'деление', parts: 'доли',
+  date: 'дата', docDate: 'дата документа', kind: 'вид', money: 'настройки расходов'
+};
+const EDIT_CAT = { food: 'еда', home: 'жильё', move: 'транспорт', fun: 'развлечения', shop: 'покупки', other: 'другое' };
+const EDIT_KIND = { exp: 'трата', tr: 'перевод', inc: 'доход' };
+const EDIT_SPLIT = { eq: 'поровну', sh: 'по долям', ex: 'по суммам', pc: 'по %' };
+const EDIT_PAID = { yes: 'оплачено', part: 'частично', later: 'на месте', no: 'не оплачено' };
+const EDIT_TYPE = { plane: 'самолёт', train: 'поезд', ferry: 'паром', bus: 'автобус', transfer: 'трансфер', other: 'другое' };
+function fmtEditNum(v, maxDec) {
+  const n = Number(v); if (!isFinite(n)) return String(v);
+  const s = n.toFixed(maxDec != null ? maxDec : 2).replace(/\.?0+$/, '');
+  const p = s.split('.');
+  p[0] = p[0].replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  return p.length > 1 ? p[0] + ',' + p[1] : p[0];
+}
+function fmtEditVal(k, v, sec) {
+  if (sec === 'expenses') {
+    if (k === 'split') return EDIT_SPLIT[v] || 'поровну';
+    if (k === 'cat' && v != null) return EDIT_CAT[v] || String(v);
+    if (k === 'kind' && v != null) return EDIT_KIND[v] || String(v);
+    if (k === 'parts' && v != null) return Array.isArray(v) ? v.join(' : ') : Object.keys(v).map(function (x) { return v[x]; }).join(' : ');
+    if (k === 'amount' && v != null) return fmtEditNum(v, 2);
+    if (k === 'rate' && v != null) return fmtEditNum(v, 4);
+  }
+  if (k === 'paid') return EDIT_PAID[v] || (v ? String(v) : '—');
+  if (v == null || v === '' || (Array.isArray(v) && !v.length)) return k === 'who' ? 'все' : '—';
+  if (k === 'status') return v === 'todo' ? (sec === 'transport' ? 'не куплен' : 'ищем') : (sec === 'transport' ? 'куплен' : 'забронировано');
+  if (k === 'done') return v ? 'да' : 'нет';
+  if (k === 'type') return EDIT_TYPE[v] || String(v);
+  if (k === 'files') return (v && typeof v === 'object' ? Object.keys(v).length : 0) + ' шт.';
+  if (k === 'pnrs' && v && typeof v === 'object') return Object.keys(v).map(function (p) { return p + ': ' + v[p]; }).join(', ');
+  if (Array.isArray(v)) return v.join(', ');
+  if (typeof v === 'string' && /^\d{4}-\d\d-\d\d/.test(v)) return dayTxt(v) + (v.length > 10 ? ' ' + v.slice(11, 16) : '');
+  if (typeof v === 'string' && /^https?:/.test(v)) return v.replace(/^https?:\/\/(?:www\.)?/i, '').split('/')[0];
+  const s = String(v); return s.length > 36 ? s.slice(0, 36) + '…' : s;
+}
+function fmtEditChange(sec, k, a, b) {
+  const lbl = EDIT_FL[k] || k;
+  if (k === 'who' || k === 'people' || k === 'ppl') {
+    const A = Array.isArray(a) ? a : [], B = Array.isArray(b) ? b : [];
+    if (k === 'who' && (!A.length || !B.length)) return lbl + ': ' + fmtEditVal(k, a, sec) + ' → ' + fmtEditVal(k, b, sec);
+    const plus = B.filter(function (x) { return A.indexOf(x) < 0; });
+    const minus = A.filter(function (x) { return B.indexOf(x) < 0; });
+    if (plus.length || minus.length) return lbl + ': ' + plus.map(function (x) { return '+' + x; }).concat(minus.map(function (x) { return '−' + x; })).join(', ');
+    return '';
+  }
+  if (k === 'files') {
+    const na = a && typeof a === 'object' ? Object.keys(a).length : 0;
+    const nb = b && typeof b === 'object' ? Object.keys(b).length : 0;
+    if (nb > na) return 'файлы: +' + (nb - na);
+    if (nb < na) return 'файлы: −' + (na - nb);
+    return 'файлы обновлены';
+  }
+  if (k === 'lat') return 'координаты';
+  if (k === 'money') {
+    const A = (a && typeof a === 'object') ? a : {}, B = (b && typeof b === 'object') ? b : {}, parts = [];
+    if ((A.base || '') !== (B.base || '')) parts.push('валюта: ' + (A.base || 'RUB') + ' → ' + (B.base || 'RUB'));
+    if (JSON.stringify(A.rates || {}) !== JSON.stringify(B.rates || {})) parts.push('курсы валют');
+    if (JSON.stringify(A.families || []) !== JSON.stringify(B.families || [])) parts.push('семья');
+    if (JSON.stringify(A.famInvites || []) !== JSON.stringify(B.famInvites || [])) parts.push('приглашение в семью');
+    if (JSON.stringify(A.w || {}) !== JSON.stringify(B.w || {})) parts.push('доли по умолчанию');
+    return parts.length ? parts.join(', ') : 'настройки расходов';
+  }
+  if (k === 'text' || k === 'notes' || k === 'note') {
+    const sa = String(a || '').trim(), sb = String(b || '').trim();
+    if (!sa && sb) return lbl + ': «' + (sb.length > 32 ? sb.slice(0, 32) + '…' : sb) + '»';
+    if (sa && !sb) return 'убрали ' + lbl;
+    return lbl + (k === 'notes' ? ' обновлены' : ' обновлён');
+  }
+  return lbl + ': ' + fmtEditVal(k, a, sec) + ' → ' + fmtEditVal(k, b, sec);
+}
+function editDateTxt(sec, rec, explicitD) {
+  if (explicitD) return String(explicitD);
+  if (!rec) return '';
+  if (sec === 'expenses') return rec.date ? dayTxt(rec.date) : '';
+  if (sec === 'stays') return rec.checkin ? dayTxt(rec.checkin) + (rec.checkout && rec.checkout !== rec.checkin ? ' – ' + dayTxt(rec.checkout) : '') : '';
+  if (sec === 'stops') return rec.from ? dayTxt(rec.from) + (rec.to && rec.to !== rec.from ? ' – ' + dayTxt(rec.to) : '') : '';
+  if (sec === 'transport') return rec.depart ? dayTxt(rec.depart) : '';
+  if (sec === 'places') return rec.day ? dayTxt(rec.day) : '';
+  if (sec === 'plans') return rec.day ? dayTxt(rec.day) + (rec.time ? ' ' + rec.time : '') : '';
+  if (sec === 'notes') return rec.docDate ? dayTxt(rec.docDate) : '';
+  return '';
+}
+function buildEditDigest(d, entries, skipAuthor) {
+  const seen = {}, items = [], allPpl = (d.meta && Array.isArray(d.meta.people)) ? d.meta.people : [];
+  entries.forEach(function (e) {
+    if (skipAuthor && e.by === skipAuthor) return;
+    (e.items || []).forEach(function (it) {
+      if (!it || !it.sec) return;
+      const by = e.by || 'Кто-то', key = by + '|' + it.sec + '|' + (it.id || '');
+      let cur = seen[key];
+      if (!cur) {
+        cur = { by: by, op: it.op, sec: it.sec, id: it.id, t: it.t || '', d: it.d || '', prev: it.prev || null, chMap: {}, chOrder: [], dropped: false };
+        seen[key] = cur; items.push(cur);
+      } else {
+        if (it.t) cur.t = it.t;
+        if (it.d) cur.d = it.d;
+        if (cur.op === 'add' && it.op === 'del') { cur.dropped = true; return; }
+        if (cur.op === 'add' && it.op === 'edit') { /* остаёмся add с актуальным названием и живой записью */ }
+        else if (it.op === 'del') cur.op = 'del';
+        else if (it.op === 'add') { cur.op = 'add'; cur.dropped = false; cur.chMap = {}; cur.chOrder = []; }
+      }
+      if (cur.op === 'edit' && Array.isArray(it.ch)) {
+        it.ch.forEach(function (c) {
+          if (!Array.isArray(c) || c.length < 3 || c[0] === 'lng') return;
+          const fk = c[0];
+          if (!cur.chMap[fk]) { cur.chMap[fk] = [fk, c[1], c[2]]; cur.chOrder.push(fk); }
+          else cur.chMap[fk][2] = c[2];
+        });
+      }
+    });
+  });
+  const blocks = [];
+  items.forEach(function (x) {
+    if (x.dropped) return;
+    const rec = (d[x.sec] && x.id && d[x.sec][x.id]) || x.prev || null;
+    const diffList = [];
+    if (x.op === 'edit') {
+      x.chOrder.forEach(function (fk) {
+        const c = x.chMap[fk];
+        if (!c || JSON.stringify(c[1]) === JSON.stringify(c[2])) return;
+        const txt = fmtEditChange(x.sec, c[0], c[1], c[2]);
+        if (txt) diffList.push(txt);
+      });
+      if (x.chOrder.length && !diffList.length) return; // всё откатили обратно
+    }
+    const opIc = x.op === 'add' ? '➕' : x.op === 'del' ? '🗑' : '✏️';
+    let title = x.t || '';
+    let secName = SEC_TXT[x.sec] || 'запись';
+    if (x.sec === 'expenses') {
+      if ((rec && rec.kind === 'tr') || /^перевод\b/i.test(title)) {
+        secName = 'перевод';
+        title = title.replace(/^перевод\s+/i, '');
+      } else if (rec && rec.kind === 'inc') {
+        secName = 'доход';
+      }
+    }
+    let dt = editDateTxt(x.sec, rec, x.d);
+    if (dt && title && title.indexOf(dt) >= 0) dt = '';
+    let head = '• <b>' + escH(x.by) + '</b> · ' + opIc + ' ' + escH(secName) + (title ? ' «' + escH(title) + '»' : '') + (dt ? ' <i>(' + escH(dt) + ')</i>' : '');
+    let sub = '';
+    if (x.op === 'edit' && diffList.length) {
+      const shown = diffList.slice(0, 4).join(' · ') + (diffList.length > 4 ? ' · +' + (diffList.length - 4) : '');
+      sub = '   ↳ <i>' + escH(shown) + '</i>';
+    } else if (x.op === 'add' && rec) {
+      if (x.sec === 'expenses' && rec.kind !== 'tr') {
+        const ppl = Array.isArray(rec.ppl) ? rec.ppl : [];
+        const allIn = allPpl.length > 0 && allPpl.every(function (p) { return ppl.indexOf(p) >= 0; });
+        const forTxt = ppl.length ? (allIn ? (rec.kind === 'inc' ? 'на всех' : 'за всех') : (rec.kind === 'inc' ? 'на: ' : 'за: ') + ppl.join(', ')) : '';
+        const parts = [rec.payer ? (rec.kind === 'inc' ? 'у ' : 'платил ') + rec.payer : '', forTxt].filter(Boolean);
+        if (parts.length) sub = '   ↳ <i>' + escH(parts.join(' · ')) + '</i>';
+      } else if (x.sec === 'stays') {
+        const parts = [rec.status === 'todo' ? 'ищем' : 'забронировано', rec.price ? String(rec.price) : ''].filter(Boolean);
+        if (parts.length) sub = '   ↳ <i>' + escH(parts.join(' · ')) + '</i>';
+      } else if (x.sec === 'transport') {
+        const parts = [rec.status === 'todo' ? 'не куплен' : 'куплен', rec.number ? 'рейс ' + rec.number : ''].filter(Boolean);
+        if (parts.length) sub = '   ↳ <i>' + escH(parts.join(' · ')) + '</i>';
+      }
+    } else if (x.op === 'del' && rec && x.sec === 'expenses' && rec.payer && rec.kind !== 'tr') {
+      sub = '   ↳ <i>было: платил ' + escH(rec.payer) + '</i>';
+    }
+    blocks.push(sub ? head + '\n' + sub : head);
+  });
+  if (!blocks.length) return null;
+  const header = '✏️ <b>Изменения в «' + escH((d.meta && d.meta.title) || 'Поездка') + '»</b>\n\n';
+  const out = [];
+  let len = header.length, shownCount = 0;
+  for (let i = 0; i < blocks.length && shownCount < 15; i++) {
+    if (len + blocks[i].length + 2 > 3450) break;
+    out.push(blocks[i]); len += blocks[i].length + 1; shownCount++;
+  }
+  const rest = blocks.length - shownCount;
+  const tail = rest > 0 ? '\n… и ещё ' + rest + ' <i>(подробнее в «🕘 Истории» в приложении)</i>' : '';
+  return { text: header + out.join('\n') + tail, count: blocks.length };
+}
 function tickTrip(trip, st, now) {
   const d = tripData(trip);
   if (!d.meta) { st.miss = (st.miss || 0) + 1; if (st.miss > 20) st.u = {}; st.nx = now + 6 * 3600000; subsSave(trip, st); return; } // поездку удалили
@@ -1405,8 +1586,8 @@ function tickTrip(trip, st, now) {
   const z = zones(d), from = Math.max(st.last || now - 600000, now - 3 * 3600000);   // после простоя старое не досылаем
   let nextDue = Infinity, wantEdits = false;
   const ids = Object.keys(st.u || {}).filter(function (id) { return st.u[id] && !st.u[id].b; });
-  const say = function (id, text, what, day) {
-    const j = pushMsg(id, trip, text, day);
+  const say = function (id, text, what, day, isHtml) {
+    const j = pushMsg(id, trip, text, day, isHtml);
     console.log(what + ' → Telegram: ' + (j.ok ? 'принято' : 'отказ ' + (j.error_code || '') + ' ' + (j.description || '')));
     if (!j.ok && j.error_code === 403) st.u[id].b = 1;   // бота остановили: больше не пишем
   };
@@ -1439,31 +1620,22 @@ function tickTrip(trip, st, now) {
     const log = getJson(DB + '/trips/' + trip + '/log.json?orderBy=%22%24key%22&startAt=%22' + startKey + '%22') || {};
     const entries = Object.keys(log).sort().map(function (key) { return log[key]; }).filter(function (e) { return e && e.at > since && e.items; });
     if (entries.length) {
+      // подтягиваем разделы, которых нет в tripData (expenses, notes, todo, options), только если они затронуты в логе
+      const extraSecs = {};
+      entries.forEach(function (e) { (e.items || []).forEach(function (it) { if (it && it.sec && !d[it.sec] && ['expenses', 'notes', 'todo', 'options'].indexOf(it.sec) >= 0) extraSecs[it.sec] = 1; }); });
+      const needSecs = Object.keys(extraSecs);
+      if (needSecs.length) {
+        const rs = UrlFetchApp.fetchAll(needSecs.map(function (s) { return { url: DB + '/trips/' + trip + '/' + s + '.json', muteHttpExceptions: true }; }));
+        needSecs.forEach(function (s, i) { d[s] = rs[i].getResponseCode() === 200 ? (JSON.parse(rs[i].getContentText()) || {}) : {}; });
+      }
       ids.forEach(function (id) {
         const sub = st.u[id]; if ((sub.k || []).indexOf('edit') < 0 || sub.b) return;
-        const seen = {}, lines = [];
-        entries.forEach(function (e) {
-          if (sub.n && e.by === sub.n) return;      // свои правки не пересказываем
-          e.items.forEach(function (it) {
-            const key = (e.by || '') + '|' + it.sec + '|' + it.id;   // одну запись правили несколько раз: строка одна
-            if (seen[key]) { if (it.op === 'del') seen[key].op = 'del'; return; }
-            lines.push(seen[key] = { by: e.by || 'Кто-то', op: it.op, sec: it.sec, t: it.t });
-          });
-        });
-        for (let i = 0; i < lines.length; i++) { const x = lines[i]; lines[i] = x.by + ': ' + (x.op === 'add' ? '＋' : x.op === 'del' ? '−' : '✎') + ' ' + (SEC_TXT[x.sec] || 'запись') + (x.t ? ' «' + x.t + '»' : ''); }
-        if (lines.length) say(id, '✏️ В поездке «' + (d.meta.title || 'Поездка') + '» изменили:\n' + lines.slice(0, 10).join('\n') + (lines.length > 10 ? '\nи ещё ' + (lines.length - 10) : ''), 'сводка изменений (строк: ' + lines.length + ')');
+        const dig = buildEditDigest(d, entries, sub.n || '');
+        if (dig) say(id, dig.text, 'сводка изменений (строк: ' + dig.count + ')', '', true);
       });
       if (st.g && st.g.id && !st.g.b && (st.g.k || []).indexOf('edit') >= 0) {
-        const gseen = {}, glines = [];
-        entries.forEach(function (e) {
-          e.items.forEach(function (it) {
-            const key = (e.by || '') + '|' + it.sec + '|' + it.id;
-            if (gseen[key]) { if (it.op === 'del') gseen[key].op = 'del'; return; }
-            glines.push(gseen[key] = { by: e.by || 'Кто-то', op: it.op, sec: it.sec, t: it.t });
-          });
-        });
-        for (let i = 0; i < glines.length; i++) { const x = glines[i]; glines[i] = x.by + ': ' + (x.op === 'add' ? '＋' : x.op === 'del' ? '−' : '✎') + ' ' + (SEC_TXT[x.sec] || 'запись') + (x.t ? ' «' + x.t + '»' : ''); }
-        if (glines.length) pushGroupMsg(st.g.id, trip, '✏️ В поездке «' + (d.meta.title || 'Поездка') + '» изменили:\n' + glines.slice(0, 10).join('\n') + (glines.length > 10 ? '\nи ещё ' + (glines.length - 10) : ''));
+        const gdig = buildEditDigest(d, entries, '');
+        if (gdig) pushGroupMsg(st.g.id, trip, gdig.text, true);
       }
       st.lg = entries[entries.length - 1].at;
     }

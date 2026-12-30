@@ -992,6 +992,14 @@ const itemTitle = (sec, x) => { if (!x) return '';
   if (sec === 'expenses') return expTitle(x);
   if (sec === 'plans') return String(x.text || (x.link ? host(x.link) : '')).slice(0, 50);
   return String(x.text || '').slice(0, 50); };
+const itemDate = (sec, x) => { if (!x) return '';
+  if (sec === 'expenses') return x.date ? fmtD(x.date) : '';
+  if (sec === 'stays') return x.checkin ? fmtD(x.checkin) + (x.checkout && x.checkout !== x.checkin ? ' – ' + fmtD(x.checkout) : '') : '';
+  if (sec === 'stops') return x.from ? fmtD(x.from) + (x.to && x.to !== x.from ? ' – ' + fmtD(x.to) : '') : '';
+  if (sec === 'places') return x.day ? fmtD(x.day) : '';
+  if (sec === 'plans') return x.day ? fmtD(x.day) + (x.time ? ' ' + x.time : '') : '';
+  if (sec === 'notes') return x.docDate ? fmtD(x.docDate) : '';
+  return ''; };
 const canon = v => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canon(v[k])])) : v;
 const sameV = (a, b) => JSON.stringify(canon(a ?? null)) === JSON.stringify(canon(b ?? null));
 function logItem(sec, id, prev, next) {
@@ -1001,10 +1009,13 @@ function logItem(sec, id, prev, next) {
   if (prev && next) for (const k of new Set([...Object.keys(prev), ...Object.keys(next)])) {
     if (!(k in FL) || k === 'lng' || sameV(prev[k], next[k])) continue;
     if (k === 'who' && sameV([...(prev.who || [])].sort(), [...(next.who || [])].sort())) continue;
+    if (k === 'ppl' && !prev.parts && !next.parts && sameV([...(prev.ppl || [])].sort(), [...(next.ppl || [])].sort())) continue;
     ch.push([k, prev[k] ?? null, next[k] ?? null]);
   }
   if (prev && next && !ch.length) return;      // ничего видимого не поменялось
-  const it = { sec, id, op: !prev ? 'add' : !next ? 'del' : 'edit', t: itemTitle(sec, next || prev) };
+  const src = next || prev, d = itemDate(sec, src);
+  const it = { sec, id, op: !prev ? 'add' : !next ? 'del' : 'edit', t: itemTitle(sec, src) };
+  if (d) it.d = d;
   if (ch.length) it.ch = ch.slice(0, 8);
   if (prev && JSON.stringify(prev).length < 6000) it.prev = prev;
   if (!logQ) { logQ = { kind: logKind, items: [] }; setTimeout(flushLog, 0); }
@@ -2328,7 +2339,8 @@ function fmtV(k, v, sec) {
   if (sec === 'plans' && k === 'kind' && v) return (PKIND[v] || PKIND.do)[1].toLowerCase();
   if (sec === 'expenses') { if (k === 'split') return (SPLITS.find(x => x[0] === v) || SPLITS[0])[1].toLowerCase(); if (v != null) {
     if (k === 'cat') return (ECATS[v] || ECATS.other)[1].toLowerCase(); if (k === 'kind') return (EKIND[v] || EKIND.exp)[1].toLowerCase();
-    if (k === 'parts') return Object.values(v).join(' : '); if (k === 'amount' || k === 'rate') return String(v).replace('.', ','); } }
+    if (k === 'parts') return Object.values(v).join(' : '); if (k === 'amount') return fmtN(+v, 2); if (k === 'rate') return String(v).replace('.', ','); } }
+  if (k === 'paid') return ({ yes: 'оплачено', part: 'частично', later: 'на месте', no: 'не оплачено' })[v] || (v ? String(v) : '—');
   if (v == null || v === '' || (Array.isArray(v) && !v.length)) return k === 'who' ? 'все' : '—';
   if (k === 'status') return v === 'todo' ? (sec === 'transport' ? 'не куплен' : 'ищем') : (sec === 'transport' ? 'куплен' : 'забронировано');
   if (k === 'done') return v ? 'да' : 'нет';
@@ -2341,19 +2353,25 @@ function fmtV(k, v, sec) {
   const t = String(v); return t.length > 40 ? t.slice(0, 40) + '…' : t;
 }
 function chText(sec, [k, a, b]) {
-  if (k === 'who' || k === 'people') { const A = a || [], B = b || [];
+  if (k === 'who' || k === 'people' || k === 'ppl') { const A = a || [], B = b || [];
     if (k === 'who' && (!A.length || !B.length)) return `кто: ${fmtV(k, a)} → ${fmtV(k, b)}`;
     const plus = B.filter(x => !A.includes(x)), minus = A.filter(x => !B.includes(x));
-    return `${FL[k]}: ${[...plus.map(x => '+' + x), ...minus.map(x => '−' + x)].join(', ')}`; }
+    if (plus.length || minus.length) return `${FL[k]}: ${[...plus.map(x => '+' + x), ...minus.map(x => '−' + x)].join(', ')}`; }
+  if (k === 'files') {
+    const na = a && typeof a === 'object' ? Object.keys(a).length : 0, nb = b && typeof b === 'object' ? Object.keys(b).length : 0;
+    if (nb > na) return `файлы: +${nb - na} шт.`; if (nb < na) return `файлы: −${na - nb} шт.`; return 'файлы обновлены';
+  }
   if (k === 'lat') return 'координаты';
-  if (k === 'money') return 'валюта, курсы или доли по умолчанию';
+  if (k === 'money') return 'валюта, курсы или семья';
   if (k === 'text' || k === 'notes' || k === 'note') return FL[k] + ' изменён' + (k === 'notes' ? 'ы' : '');
   return `${FL[k]}: ${fmtV(k, a, sec)} → ${fmtV(k, b, sec)}`;
 }
 function logItemHtml(it) {
-  const icon = it.op === 'add' ? '➕' : it.op === 'del' ? '🗑' : '✏️', alive = it.sec === 'meta' || !!data[it.sec]?.[it.id];
+  const icon = it.op === 'add' ? '➕' : it.op === 'del' ? '🗑' : '✏️', rec = data[it.sec]?.[it.id], alive = it.sec === 'meta' || !!rec;
   const ch = (it.ch || []).filter(c => c[0] !== 'lng');
-  const body = `${icon} <b>${SEC_L[it.sec] || ''}</b> ${esc(it.t || '')}${it.op === 'add' ? ' <span class="muted">добавлено</span>' : it.op === 'del' ? ' <span class="muted">удалено</span>' : ''}${ch.length ? `<div class="lgc">${ch.slice(0, 4).map(c => esc(chText(it.sec, c))).join('<br>')}${ch.length > 4 ? `<br>и ещё ${ch.length - 4}` : ''}</div>` : ''}`;
+  const dt = it.d || itemDate(it.sec, rec || it.prev);
+  const dtHtml = dt && !(it.t || '').includes(dt) ? ` <span class="muted">(${esc(dt)})</span>` : '';
+  const body = `${icon} <b>${SEC_L[it.sec] || ''}</b> ${esc(it.t || '')}${dtHtml}${it.op === 'add' ? ' <span class="muted">добавлено</span>' : it.op === 'del' ? ' <span class="muted">удалено</span>' : ''}${ch.length ? `<div class="lgc">${ch.slice(0, 4).map(c => esc(chText(it.sec, c))).join('<br>')}${ch.length > 4 ? `<br>и ещё ${ch.length - 4}` : ''}</div>` : ''}`;
   return alive && it.op !== 'del' ? `<button class="lgi" data-logopen="${it.sec}|${it.id}">${body}<span class="lgo">открыть ›</span></button>` : `<div class="lgi">${body}</div>`;
 }
 let logList = [], logN = 60, logF = '';
@@ -3235,6 +3253,7 @@ function expRow(e, mine, flt = 'all') {
     const sameFam = walletIdOf(e.payer) === walletIdOf(e.recv) && famOf(e.payer);
     ic = '🤝'; title = sameFam ? 'Перевод внутри семьи' : 'Перевод';
     sub = `${av(e.payer)} ${esc(e.payer)} → ${av(e.recv)} ${esc(e.recv)}`;
+    if (sameFam) small = 'не влияет на расчёт';
   } else {
     ic = k === 'inc' ? '💵' : (ECATS[e.cat] || ECATS.other)[0]; title = esc(e.title || (k === 'inc' ? 'Доход' : 'Трата'));
     sub = `${av(e.payer)} ${esc(e.payer)} · ${k === 'inc' ? 'на' : 'за'} ${everyone ? 'всех' : `<span class="spp">${ppl.map(av).join('')}</span>`}`;
@@ -3271,7 +3290,6 @@ function renderMoney() {
   const paidList = hasMe ? all.filter(e => ePaidBy(e, myMs)) : [];
   const forMeList = hasMe ? all.filter(e => ePaidFor(e, myMs)) : [];
   const paidMeList = hasMe && mf ? all.filter(e => ePaidBy(e, [me])) : [];
-  const trList = baseList.filter(isTr);
   const forMeShare = forMeList.reduce((a, e) => a + eShareOf(e, myMs), 0);
   mDeals = settle(c.wBal);
   if (myW) mDeals.sort((a, b) => (b.from === myW || b.to === myW) - (a.from === myW || a.to === myW));   // свои переводы первыми
@@ -3292,14 +3310,14 @@ function renderMoney() {
   if (moneySeg === 'list') {
     let activeF = hasMe ? moneyListF : 'all';
     if (activeF === 'paid_me' && !mf) activeF = 'paid';
-    if (activeF === 'tr' && !trList.length) activeF = 'all';
+    if (!['all', 'paid', 'for_me', 'paid_me'].includes(activeF)) activeF = 'all';
     const flts = hasMe
       ? (mf
-          ? [['all', (mine ? 'Все наши' : 'Все') + ' · ' + baseList.length], ['paid', '💳 Оплаты семьи · ' + paidList.length], ['for_me', '🙋 За семью · ' + forMeList.length], ['paid_me', '👤 Оплатил я · ' + paidMeList.length], ...(trList.length ? [['tr', '🤝 Переводы · ' + trList.length]] : [])]
-          : [['all', (mine ? 'Все мои' : 'Все') + ' · ' + baseList.length], ['paid', '💳 Мои оплаты · ' + paidList.length], ['for_me', '🙋 За меня · ' + forMeList.length], ...(trList.length ? [['tr', '🤝 Переводы · ' + trList.length]] : [])])
+          ? [['all', (mine ? 'Все наши' : 'Все') + ' · ' + baseList.length], ['paid', '💳 Оплаты семьи · ' + paidList.length], ['for_me', '🙋 За семью · ' + forMeList.length], ['paid_me', '👤 Оплатил я · ' + paidMeList.length]]
+          : [['all', (mine ? 'Все мои' : 'Все') + ' · ' + baseList.length], ['paid', '💳 Мои оплаты · ' + paidList.length], ['for_me', '🙋 За меня · ' + forMeList.length]])
       : [['all', 'Все · ' + all.length], ['paid', '💳 Мои оплаты'], ['for_me', '🙋 За меня']];
     h += `<div class="hscroll mflt">${flts.map(([k, l]) => `<button type="button" class="chip ${activeF === k ? 'on' : ''}" data-mflt="${k}">${l}</button>`).join('')}</div>`;
-    const L = (activeF === 'paid' ? paidList : activeF === 'for_me' ? forMeList : activeF === 'paid_me' ? paidMeList : activeF === 'tr' ? trList : baseList).slice().sort(byDateDesc);
+    const L = (activeF === 'paid' ? paidList : activeF === 'for_me' ? forMeList : activeF === 'paid_me' ? paidMeList : baseList).slice().sort(byDateDesc);
     if (activeF !== 'all' && L.length) {
       if (activeF === 'paid' || activeF === 'paid_me') {
         const ms = activeF === 'paid_me' ? [me] : myMs;
@@ -3309,11 +3327,6 @@ function renderMoney() {
       } else if (activeF === 'for_me') {
         const share = L.reduce((a, e) => a + eShareOf(e, myMs), 0), bills = L.reduce((a, e) => a + eBase(e), 0);
         h += `<div class="mflt-sum"><span>${mf ? 'Доля семьи' : 'Твоя доля'}: <b>${fmtM(share)}</b></span><span>из <b>${fmtM(bills)}</b> по чекам</span></div>`;
-      } else if (activeF === 'tr') {
-        const sent = L.filter(e => myMs.includes(e.payer) && !myMs.includes(e.recv)).reduce((a, e) => a + eBase(e), 0);
-        const got = L.filter(e => myMs.includes(e.recv) && !myMs.includes(e.payer)).reduce((a, e) => a + eBase(e), 0);
-        const tot = L.reduce((a, e) => a + eBase(e), 0);
-        h += `<div class="mflt-sum">${sent || got ? `${sent ? `<span>Отдано: <b>${fmtM(sent)}</b></span>` : ''}${got ? `<span>Получено: <b>${fmtM(got)}</b></span>` : ''}` : `<span>Всего переводов: <b>${fmtM(tot)}</b></span>`}</div>`;
       }
     }
     let day = null, open = false;
@@ -3321,7 +3334,6 @@ function renderMoney() {
       const emptyTxt = activeF === 'paid' ? (mf ? 'Семья ещё не оплачивала общие траты' : 'Ты ещё не оплачивал общие траты')
         : activeF === 'paid_me' ? 'Ты ещё не оплачивал общие траты лично'
         : activeF === 'for_me' ? (mf ? 'Другие ещё не оплачивали траты за семью' : 'За тебя ещё никто не платил')
-        : activeF === 'tr' ? 'Переводов пока нет'
         : (mf ? 'Трат с участием семьи пока нет' : 'Трат с твоим участием пока нет');
       h += `<div class="empty"><b>🧾</b>${emptyTxt}</div>`;
     }
@@ -3330,7 +3342,6 @@ function renderMoney() {
         let sum = 0, sumLbl = '';
         if (activeF === 'paid' || activeF === 'paid_me') { sum = dr.reduce((a, x) => a + eBase(x), 0); sumLbl = sum ? 'оплачено ' + fmtM(sum) : ''; }
         else if (activeF === 'for_me') { sum = dr.reduce((a, x) => a + eShareOf(x, myMs), 0); sumLbl = sum ? (mf ? 'доля семьи ' : 'моя доля ') + fmtM(sum) : ''; }
-        else if (activeF === 'tr') { sum = dr.reduce((a, x) => a + eBase(x), 0); sumLbl = sum ? fmtM(sum) : ''; }
         else { sum = dr.filter(isExp).reduce((a, x) => a + (mine ? eShareOf(x, myMs) : eBase(x)), 0); sumLbl = sum ? (mine ? (mf ? 'доля семьи ' : 'моя доля ') : '') + fmtM(sum) : ''; }
         h += `<div class="mday"><span>${day ? (day === todayKey() ? 'Сегодня, ' : '') + fmtDW(day) : 'Без даты'}</span><span>${sumLbl}</span></div><div class="card mlist">`; }
       h += expRow(e, mine, activeF); });
@@ -3380,15 +3391,14 @@ function openWallet(wid) {
   if (walletFKey !== wi.id) { walletFKey = wi.id; walletF = 'all'; }
   const c = moneyCalc(), b = c.wBal[wi.id] || 0, z = mZero(), s = b > z ? 'pos' : b < -z ? 'neg' : '';
   const line = (l, v, cls = '') => `<div class="mln ${cls}"><span>${l}</span><b>${v}</b></div>`;
-  const wAll = expList().filter(e => eInvAny(e, ms)).sort(byDateDesc);
-  const wPaid = wAll.filter(e => ePaidBy(e, ms)), wFor = wAll.filter(e => ePaidFor(e, ms)), wTr = wAll.filter(isTr);
-  if (walletF === 'tr' && !wTr.length) walletF = 'all';
-  const wShown = walletF === 'paid' ? wPaid : walletF === 'for_me' ? wFor : walletF === 'tr' ? wTr : wAll;
+  const wAll = expList().filter(e => eInvAny(e, ms) && !(isTr(e) && ms.includes(e.payer) && ms.includes(e.recv))).sort(byDateDesc);
+  const wPaid = wAll.filter(e => ePaidBy(e, ms)), wFor = wAll.filter(e => ePaidFor(e, ms));
+  if (!['all', 'paid', 'for_me'].includes(walletF)) walletF = 'all';
+  const wShown = walletF === 'paid' ? wPaid : walletF === 'for_me' ? wFor : wAll;
   const wFlts = wAll.length ? `<div class="hscroll mflt">${[
     ['all', 'Все · ' + wAll.length],
     ['paid', `💳 ${isMyFam ? 'Оплаты семьи' : isMe ? 'Мои оплаты' : 'Оплачено'} · ${wPaid.length}`],
-    ['for_me', `🙋 ${isMyFam ? 'За семью' : isMe ? 'За меня' : isFam ? 'За семью' : 'За участника'} · ${wFor.length}`],
-    ...(wTr.length ? [['tr', '🤝 Переводы · ' + wTr.length]] : [])
+    ['for_me', `🙋 ${isMyFam ? 'За семью' : isMe ? 'За меня' : isFam ? 'За семью' : 'За участника'} · ${wFor.length}`]
   ].map(([k, l]) => `<button type="button" class="chip ${walletF === k ? 'on' : ''}" data-wflt="${k}">${l}</button>`).join('')}</div>` : '';
   let wSum = '';
   if (walletF !== 'all' && wShown.length) {
@@ -3403,11 +3413,7 @@ function openWallet(wid) {
   const rows = wShown.map(e => {
     const k = e.kind || 'exp', A = eBase(e);
     if (k === 'tr') {
-      const pIn = ms.includes(e.payer), rIn = ms.includes(e.recv);
-      if (pIn && rIn) {
-        return `<div class="mrow" data-exp="${e.id}"><span class="mic">🤝</span><div class="grow"><div class="t">Перевод внутри семьи</div><div class="u">${fmtD(e.date)} · ${esc(e.payer)} → ${esc(e.recv)} · ${fmtM(A)}</div></div>
-          <div class="mr"><b class="muted">0</b></div></div>`;
-      }
+      const pIn = ms.includes(e.payer);
       const eff = pIn ? A : -A;
       const why = pIn ? `${isFam ? esc(e.payer) + ' → ' : 'отдано: '}${esc(e.recv)}` : `${isFam ? esc(e.payer) + ' → ' + esc(e.recv) : 'получено: ' + esc(e.payer)}`;
       return `<div class="mrow" data-exp="${e.id}"><span class="mic">🤝</span><div class="grow"><div class="t">Перевод</div><div class="u">${fmtD(e.date)} · ${why}</div></div>
@@ -3603,7 +3609,10 @@ function exHtml() {
     <div class="chips mcurs">${curs.map(c => `<button type="button" class="chip ${c === exf.cur ? 'on' : ''}" data-excur="${c}">${esc(curSym(c))} ${esc(CUR[c][1])}</button>`).join('')}
       <select id="exCurSel" class="msel" aria-label="Другая валюта"><option value="">другая…</option>${rest.map(c => `<option value="${c}">${esc(CUR[c][1])} · ${esc(curSym(c))}</option>`).join('')}</select></div>
     ${exConvHtml()}`;
-  if (k === 'tr') h += `<div class="mq">Кто отдал?</div>${who('expayer', p => p === exf.payer)}<div class="mq">Кому?</div>${who('exrecv', p => p === exf.recv)}`;
+  if (k === 'tr') {
+    const sameF = exf.payer && exf.recv && exf.payer !== exf.recv && walletIdOf(exf.payer) === walletIdOf(exf.recv) ? famOf(exf.payer) : null;
+    h += `<div class="mq">Кто отдал?</div>${who('expayer', p => p === exf.payer)}<div class="mq">Кому?</div>${who('exrecv', p => p === exf.recv)}${sameF ? `<div class="card" style="background:color-mix(in srgb,var(--warn) 12%,var(--bg2));border:1px solid color-mix(in srgb,var(--warn) 35%,transparent);padding:10px 12px;margin:10px 0 4px;font-size:13px;line-height:1.4">⚠️ <b>Вы в одном семейном бюджете</b> («${esc(famLabel(sameF))}») — этот перевод не повлияет на расчёты с остальными и сохранится только как заметка.</div>` : ''}`;
+  }
   else h += `<div class="mq">${k === 'inc' ? 'За что пришли деньги?' : 'За что?'}</div>
     <input id="exTitle" placeholder="${k === 'inc' ? 'Например: вернули залог за байк' : 'Например: ужин, такси, продукты'}" value="${esc(exf.title)}" enterkeyhint="done" aria-label="Название">
     ${k === 'exp' ? `<div class="chips" style="margin-top:8px">${Object.entries(ECATS).map(([c, [i, l]]) => `<button type="button" class="chip ${exf.cat === c ? 'on' : ''}" data-excat="${c}">${i} ${l}</button>`).join('')}</div>` : ''}
