@@ -611,7 +611,13 @@ details.adv>summary::-webkit-details-marker{display:none}
 .mrow.inc .mr b{color:var(--ok)}.mrow.tr .mic{background:color-mix(in srgb,var(--ok) 14%,transparent)}
 .mtot .v{font-size:30px;font-weight:800;letter-spacing:-.02em;line-height:1.2;font-variant-numeric:tabular-nums}
 .mpr{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line)}.mpr:first-child{border-top:0}
-.mpr[data-mperson]{cursor:pointer}
+.mpr[data-mperson],.mpr[data-mwallet]{cursor:pointer}
+.mflt{margin:-2px -2px 8px;padding:2px 2px 4px}
+.mflt .chip{font-size:13px;padding:6px 11px}
+.sheet .hscroll .chip{background:var(--soft);box-shadow:none}
+.mflt-sum{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;font-size:12.5px;color:var(--hint);background:var(--soft);border-radius:12px;padding:8px 12px;margin:0 0 10px;line-height:1.35}
+.mflt-sum b{color:var(--text);font-variant-numeric:tabular-nums}
+.mhlink{display:inline;border:0;background:none;padding:0;font:inherit;color:inherit;border-bottom:1px dashed color-mix(in srgb,currentColor 45%,transparent);cursor:pointer}
 .mpr .n{font-size:14.5px;margin-bottom:5px}
 .mpr .av{width:30px;height:30px;font-size:13px}
 .mb2{height:7px;border-radius:4px;background:var(--soft);overflow:hidden}.mb2 i{display:block;height:100%;border-radius:4px;background:var(--c,var(--btn));min-width:3px}
@@ -3210,13 +3216,20 @@ const curOn = date => { const ss = stopsOn(date); return curOfStop(ss[ss.length 
 const defCur = date => curEnsure(curOn(date) || ls.get('trip-lastcur-' + TRIP)) || baseCur();
 const expTitle = x => x.kind === 'tr' ? `перевод ${x.payer || '?'} → ${x.recv || '?'}, ${fmtM(+x.amount || 0, x.cur || baseCur())}` : `${x.title || (x.kind === 'inc' ? 'доход' : 'трата')}, ${fmtM(+x.amount || 0, x.cur || baseCur())}`;
 
-let moneySeg = ls.get('trip-mseg') || 'debts', mDeals = [];
+let moneySeg = ls.get('trip-mseg') || 'debts', mDeals = [], moneyListF = 'all', walletF = 'all', walletFKey = '';
 const mMine = () => !!(view === 'mine' && me);
 const mZero = () => 0.5 / 10 ** curDec(baseCur());
 const byDateDesc = (a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || 0) - (a.createdAt || 0);
-function expRow(e, mine) {
+const isExp = e => (e.kind || 'exp') === 'exp';
+const isTr = e => e.kind === 'tr';
+const eShareRaw = (e, ms) => { if (isTr(e) || !ms.length) return 0; const sh = eShares(e); return ms.reduce((a, p) => a + (sh[p] || 0), 0); };
+const eShareOf = (e, ms) => eShareRaw(e, ms) * eRate(e);
+const ePaidBy = (e, ms) => isExp(e) && ms.includes(e.payer);
+const ePaidFor = (e, ms) => isExp(e) && !ms.includes(e.payer) && ms.some(p => (e.ppl || []).includes(p)) && (eShareRaw(e, ms) > 0 || !(+e.amount > 0));
+function expRow(e, mine, flt = 'all') {
   const base = baseCur(), k = e.kind || 'exp', ppl = e.ppl || [], everyone = people().every(p => ppl.includes(p));
-  const mf = mine ? myFam() : null, myMs = mf ? mf.members : (me ? [me] : []);
+  const mf = myFam(), famMode = !!(mf && flt !== 'paid_me');
+  const myMs = flt === 'paid_me' ? (me ? [me] : []) : (mf ? mf.members : (me ? [me] : []));
   let ic, title, sub, small = e.cur && e.cur !== base ? '≈ ' + fmtM(eBase(e)) : '';
   if (k === 'tr') {
     const sameFam = walletIdOf(e.payer) === walletIdOf(e.recv) && famOf(e.payer);
@@ -3225,9 +3238,16 @@ function expRow(e, mine) {
   } else {
     ic = k === 'inc' ? '💵' : (ECATS[e.cat] || ECATS.other)[0]; title = esc(e.title || (k === 'inc' ? 'Доход' : 'Трата'));
     sub = `${av(e.payer)} ${esc(e.payer)} · ${k === 'inc' ? 'на' : 'за'} ${everyone ? 'всех' : `<span class="spp">${ppl.map(av).join('')}</span>`}`;
-    if (mine) {
-      const sh = eShares(e), myShare = myMs.reduce((a, p) => a + (sh[p] || 0), 0) * eRate(e);
-      small = myMs.some(p => ppl.includes(p)) ? (mf ? 'доля семьи ' : 'моя доля ') + fmtM(myShare) : (mf ? 'без семьи' : 'без меня');
+    const z = mZero(), sh = myMs.length ? eShareOf(e, myMs) : 0, inP = myMs.some(p => ppl.includes(p));
+    if (flt === 'for_me') {
+      small = (famMode ? 'доля семьи ' : 'моя доля ') + fmtM(sh);
+    } else if (flt === 'paid' || flt === 'paid_me') {
+      const baseA = eBase(e);
+      if (!inP || sh <= z) small = 'за других';
+      else if (baseA - sh > z) small = (famMode ? 'доля семьи ' : 'моя доля ') + fmtM(sh);
+      else if (!small) small = famMode ? 'за семью' : 'за себя';
+    } else if (mine) {
+      small = inP ? (famMode ? 'доля семьи ' : 'моя доля ') + fmtM(sh) : (famMode ? 'без семьи' : 'без меня');
     }
   }
   return `<div class="mrow ${k}" data-exp="${e.id}"><span class="mic">${ic}</span><div class="grow"><div class="t">${title}${Object.keys(e.files || {}).length ? ' 📎' : ''}</div><div class="u">${sub}</div></div>
@@ -3245,7 +3265,14 @@ function renderMoney() {
     return;
   }
   const c = moneyCalc(), z = mZero(), mf = myFam(), myW = myWalletId(), myMs = mf ? mf.members : (me ? [me] : []);
+  const hasMe = !!(me && people().includes(me));
   const mine = mMine() && myW && c.wallets.includes(myW), gear = `<button class="mgear" data-mset aria-label="Настройки расходов">⚙️</button>`;
+  const baseList = mine ? all.filter(e => eInvAny(e, myMs)) : all;
+  const paidList = hasMe ? all.filter(e => ePaidBy(e, myMs)) : [];
+  const forMeList = hasMe ? all.filter(e => ePaidFor(e, myMs)) : [];
+  const paidMeList = hasMe && mf ? all.filter(e => ePaidBy(e, [me])) : [];
+  const trList = baseList.filter(isTr);
+  const forMeShare = forMeList.reduce((a, e) => a + eShareOf(e, myMs), 0);
   mDeals = settle(c.wBal);
   if (myW) mDeals.sort((a, b) => (b.from === myW || b.to === myW) - (a.from === myW || a.to === myW));   // свои переводы первыми
   const myB = myW ? (c.wBal[myW] || 0) : 0, st = myB > z ? 'pos' : myB < -z ? 'neg' : 'zero', nP = c.names.filter(p => c.net[p] > z).length || 1;
@@ -3255,22 +3282,60 @@ function renderMoney() {
     : (st === 'pos' ? 'Тебе должны вернуть' : st === 'neg' ? 'С тебя' : 'Ты в расчёте');
   let h = invBanner + (mine
     ? `<div class="card mhero ${st}">${gear}<div class="l">${heroLbl}</div><div class="v">${st === 'zero' ? '🎉' : fmtM(Math.abs(myB))}</div>
-        <div class="s">Всего на всех <b>${fmtM(c.total)}</b> · ${mf ? 'доля семьи' : 'твоя доля'} <b>${fmtM(c.wNet[myW] || 0)}</b> · ${mf ? 'оплачено семьёй' : 'оплачено тобой'} <b>${fmtM(c.wPaid[myW] || 0)}</b>${myTr ? ' · ' + myTr : ''}</div></div>`
+        <div class="s">Всего <b>${fmtM(c.total)}</b> · ${mf ? 'доля семьи' : 'твоя доля'} <b>${fmtM(c.wNet[myW] || 0)}</b> · <button type="button" class="mhlink" data-mfltjump="paid">${mf ? 'оплачено семьёй' : 'оплачено тобой'} <b>${fmtM(c.wPaid[myW] || 0)}</b></button>${forMeShare > z ? ` · <button type="button" class="mhlink" data-mfltjump="for_me">${mf ? 'за семью' : 'за тебя'} <b>${fmtM(forMeShare)}</b></button>` : ''}${myTr ? ' · ' + myTr : ''}</div></div>`
     : `<div class="card mhero">${gear}<div class="l">Всего потрачено</div><div class="v">${fmtM(c.total)}</div>
         <div class="s">В среднем <b>${fmtM(c.total / nP)}</b> на человека · ${mDeals.length ? `до расчёта ${mDeals.length} ${plural(mDeals.length, 'перевод', 'перевода', 'переводов')}` : 'все в расчёте 🎉'}</div></div>`);
   const nD = mine ? mDeals.filter(t => t.from === myW || t.to === myW).length : mDeals.length;
   h += `<button class="madd" data-expadd>＋ Записать трату</button>
-    <div class="seg mseg">${[['debts', '🤝 Кто кому' + (nD ? ' · ' + nD : '')], ['list', '🧾 Траты · ' + all.length], ['stats', '📊 Итоги']].map(([k, l]) => `<button data-mseg="${k}" class="${moneySeg === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+    <div class="seg mseg">${[['debts', '🤝 Кто кому' + (nD ? ' · ' + nD : '')], ['list', '🧾 Траты · ' + baseList.length], ['stats', '📊 Итоги']].map(([k, l]) => `<button data-mseg="${k}" class="${moneySeg === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
 
   if (moneySeg === 'list') {
-    const L = all.filter(e => !mine || eInvAny(e, myMs)).sort(byDateDesc); let day = null, open = false;
-    if (!L.length) h += `<div class="empty"><b>🧾</b>${mf ? 'Трат с участием семьи пока нет' : 'Трат с твоим участием пока нет'}</div>`;
+    let activeF = hasMe ? moneyListF : 'all';
+    if (activeF === 'paid_me' && !mf) activeF = 'paid';
+    if (activeF === 'tr' && !trList.length) activeF = 'all';
+    const flts = hasMe
+      ? (mf
+          ? [['all', (mine ? 'Все наши' : 'Все') + ' · ' + baseList.length], ['paid', '💳 Оплаты семьи · ' + paidList.length], ['for_me', '🙋 За семью · ' + forMeList.length], ['paid_me', '👤 Оплатил я · ' + paidMeList.length], ...(trList.length ? [['tr', '🤝 Переводы · ' + trList.length]] : [])]
+          : [['all', (mine ? 'Все мои' : 'Все') + ' · ' + baseList.length], ['paid', '💳 Мои оплаты · ' + paidList.length], ['for_me', '🙋 За меня · ' + forMeList.length], ...(trList.length ? [['tr', '🤝 Переводы · ' + trList.length]] : [])])
+      : [['all', 'Все · ' + all.length], ['paid', '💳 Мои оплаты'], ['for_me', '🙋 За меня']];
+    h += `<div class="hscroll mflt">${flts.map(([k, l]) => `<button type="button" class="chip ${activeF === k ? 'on' : ''}" data-mflt="${k}">${l}</button>`).join('')}</div>`;
+    const L = (activeF === 'paid' ? paidList : activeF === 'for_me' ? forMeList : activeF === 'paid_me' ? paidMeList : activeF === 'tr' ? trList : baseList).slice().sort(byDateDesc);
+    if (activeF !== 'all' && L.length) {
+      if (activeF === 'paid' || activeF === 'paid_me') {
+        const ms = activeF === 'paid_me' ? [me] : myMs;
+        const tot = L.reduce((a, e) => a + eBase(e), 0), own = L.reduce((a, e) => a + eShareOf(e, ms), 0), oth = Math.max(0, tot - own);
+        const lbl = activeF === 'paid_me' ? 'Оплачено лично тобой' : (mf ? 'Оплачено семьёй' : 'Оплачено тобой');
+        h += `<div class="mflt-sum"><span>${lbl}: <b>${fmtM(tot)}</b></span>${oth > z ? `<span>из них за других: <b>${fmtM(oth)}</b></span>` : ''}</div>`;
+      } else if (activeF === 'for_me') {
+        const share = L.reduce((a, e) => a + eShareOf(e, myMs), 0), bills = L.reduce((a, e) => a + eBase(e), 0);
+        h += `<div class="mflt-sum"><span>${mf ? 'Доля семьи' : 'Твоя доля'}: <b>${fmtM(share)}</b></span><span>из <b>${fmtM(bills)}</b> по чекам</span></div>`;
+      } else if (activeF === 'tr') {
+        const sent = L.filter(e => myMs.includes(e.payer) && !myMs.includes(e.recv)).reduce((a, e) => a + eBase(e), 0);
+        const got = L.filter(e => myMs.includes(e.recv) && !myMs.includes(e.payer)).reduce((a, e) => a + eBase(e), 0);
+        const tot = L.reduce((a, e) => a + eBase(e), 0);
+        h += `<div class="mflt-sum">${sent || got ? `${sent ? `<span>Отдано: <b>${fmtM(sent)}</b></span>` : ''}${got ? `<span>Получено: <b>${fmtM(got)}</b></span>` : ''}` : `<span>Всего переводов: <b>${fmtM(tot)}</b></span>`}</div>`;
+      }
+    }
+    let day = null, open = false;
+    if (!L.length) {
+      const emptyTxt = activeF === 'paid' ? (mf ? 'Семья ещё не оплачивала общие траты' : 'Ты ещё не оплачивал общие траты')
+        : activeF === 'paid_me' ? 'Ты ещё не оплачивал общие траты лично'
+        : activeF === 'for_me' ? (mf ? 'Другие ещё не оплачивали траты за семью' : 'За тебя ещё никто не платил')
+        : activeF === 'tr' ? 'Переводов пока нет'
+        : (mf ? 'Трат с участием семьи пока нет' : 'Трат с твоим участием пока нет');
+      h += `<div class="empty"><b>🧾</b>${emptyTxt}</div>`;
+    }
     L.forEach(e => { if (e.date !== day) { day = e.date; if (open) h += `</div>`; open = true;
-        const sum = L.filter(x => x.date === day && (x.kind || 'exp') === 'exp').reduce((a, x) => a + (mine ? myMs.reduce((s, p) => s + (eShares(x)[p] || 0), 0) * eRate(x) : eBase(x)), 0);
-        h += `<div class="mday"><span>${day ? (day === todayKey() ? 'Сегодня, ' : '') + fmtDW(day) : 'Без даты'}</span><span>${sum ? (mine ? (mf ? 'доля семьи ' : 'моя доля ') : '') + fmtM(sum) : ''}</span></div><div class="card mlist">`; }
-      h += expRow(e, mine); });
+        const dr = L.filter(x => x.date === day);
+        let sum = 0, sumLbl = '';
+        if (activeF === 'paid' || activeF === 'paid_me') { sum = dr.reduce((a, x) => a + eBase(x), 0); sumLbl = sum ? 'оплачено ' + fmtM(sum) : ''; }
+        else if (activeF === 'for_me') { sum = dr.reduce((a, x) => a + eShareOf(x, myMs), 0); sumLbl = sum ? (mf ? 'доля семьи ' : 'моя доля ') + fmtM(sum) : ''; }
+        else if (activeF === 'tr') { sum = dr.reduce((a, x) => a + eBase(x), 0); sumLbl = sum ? fmtM(sum) : ''; }
+        else { sum = dr.filter(isExp).reduce((a, x) => a + (mine ? eShareOf(x, myMs) : eBase(x)), 0); sumLbl = sum ? (mine ? (mf ? 'доля семьи ' : 'моя доля ') : '') + fmtM(sum) : ''; }
+        h += `<div class="mday"><span>${day ? (day === todayKey() ? 'Сегодня, ' : '') + fmtDW(day) : 'Без даты'}</span><span>${sumLbl}</span></div><div class="card mlist">`; }
+      h += expRow(e, mine, activeF); });
     if (open) h += `</div>`;
-    if (mine && L.length < all.length) h += `<div class="muted mnote" style="text-align:center">Показаны траты ${mf ? 'с участием семьи' : 'с твоим участием'}. Все траты: переключатель «Все» сверху.</div>`;
+    if (activeF === 'all' && mine && L.length < all.length) h += `<div class="muted mnote" style="text-align:center">Показаны траты ${mf ? 'с участием семьи' : 'с твоим участием'}. Все траты: переключатель «Все» сверху.</div>`;
   } else if (moneySeg === 'stats') h += moneyStats(c, all, mine);
   else {
     const dl = mDeals.map((t, i) => ({ ...t, i })).filter(t => !mine || t.from === myW || t.to === myW);
@@ -3311,9 +3376,31 @@ function moneyStats(c, all, mine) {
 }
 function openWallet(wid) {
   const wi = walletInfo(wid), ms = wi.members, isFam = ms.length > 1;
+  const mf = myFam(), isMe = !isFam && ms[0] === me, isMyFam = !!(isFam && mf && mf.id === wi.fam?.id);
+  if (walletFKey !== wi.id) { walletFKey = wi.id; walletF = 'all'; }
   const c = moneyCalc(), b = c.wBal[wi.id] || 0, z = mZero(), s = b > z ? 'pos' : b < -z ? 'neg' : '';
   const line = (l, v, cls = '') => `<div class="mln ${cls}"><span>${l}</span><b>${v}</b></div>`;
-  const rows = expList().filter(e => eInvAny(e, ms)).sort(byDateDesc).map(e => {
+  const wAll = expList().filter(e => eInvAny(e, ms)).sort(byDateDesc);
+  const wPaid = wAll.filter(e => ePaidBy(e, ms)), wFor = wAll.filter(e => ePaidFor(e, ms)), wTr = wAll.filter(isTr);
+  if (walletF === 'tr' && !wTr.length) walletF = 'all';
+  const wShown = walletF === 'paid' ? wPaid : walletF === 'for_me' ? wFor : walletF === 'tr' ? wTr : wAll;
+  const wFlts = wAll.length ? `<div class="hscroll mflt">${[
+    ['all', 'Все · ' + wAll.length],
+    ['paid', `💳 ${isMyFam ? 'Оплаты семьи' : isMe ? 'Мои оплаты' : 'Оплачено'} · ${wPaid.length}`],
+    ['for_me', `🙋 ${isMyFam ? 'За семью' : isMe ? 'За меня' : isFam ? 'За семью' : 'За участника'} · ${wFor.length}`],
+    ...(wTr.length ? [['tr', '🤝 Переводы · ' + wTr.length]] : [])
+  ].map(([k, l]) => `<button type="button" class="chip ${walletF === k ? 'on' : ''}" data-wflt="${k}">${l}</button>`).join('')}</div>` : '';
+  let wSum = '';
+  if (walletF !== 'all' && wShown.length) {
+    if (walletF === 'paid') {
+      const tot = wShown.reduce((a, e) => a + eBase(e), 0), own = wShown.reduce((a, e) => a + eShareOf(e, ms), 0), oth = Math.max(0, tot - own);
+      wSum = `<div class="mflt-sum"><span>Оплачено: <b>${fmtM(tot)}</b></span>${oth > z ? `<span>из них за других: <b>${fmtM(oth)}</b></span>` : ''}</div>`;
+    } else if (walletF === 'for_me') {
+      const share = wShown.reduce((a, e) => a + eShareOf(e, ms), 0), bills = wShown.reduce((a, e) => a + eBase(e), 0);
+      wSum = `<div class="mflt-sum"><span>Доля: <b>${fmtM(share)}</b></span><span>из <b>${fmtM(bills)}</b> по чекам</span></div>`;
+    }
+  }
+  const rows = wShown.map(e => {
     const k = e.kind || 'exp', A = eBase(e);
     if (k === 'tr') {
       const pIn = ms.includes(e.payer), rIn = ms.includes(e.recv);
@@ -3342,7 +3429,7 @@ function openWallet(wid) {
       ${line(s === 'pos' ? 'Итого должны вернуть' : s === 'neg' ? 'Итого нужно отдать' : 'Итого: в расчёте', `<span class="${s ? 'c' + s : ''}">${fmtM(Math.abs(b))}</span>`, 'tot')}</div>
     ${memBreak}
     <div class="muted mnote">${isFam ? 'Траты и доходы участников семьи считаются вместе, а внутренние переводы между ними не влияют на расчёт с остальными.' : 'Считаем так: сколько человек оплатил сам, минус его доля в общих тратах. Переводы и общие доходы тоже учтены.'}</div>
-    <div class="h2">Из чего сложилось</div>${rows ? `<div class="sec">${rows}</div>` : '<div class="empty">Записей нет</div>'}`, { key: 'wallet:' + wi.id, reopen: () => openWallet(wi.id) });
+    <div class="h2">Из чего сложилось</div>${wFlts}${wSum}${rows ? `<div class="sec">${rows}</div>` : '<div class="empty">Записей по этому фильтру нет</div>'}`, { key: 'wallet:' + wi.id, reopen: () => openWallet(wi.id) });
 }
 const openPerson = p => openWallet('p:' + p);
 function moneyText() {
@@ -3629,6 +3716,9 @@ function moneyClick(e, T) {
   if (q('[data-expadd]')) { openExpense(null); return true; }
   if ((b = q('[data-exp]'))) { openExpense(b.dataset.exp); return true; }
   if ((b = q('[data-mseg]'))) { moneySeg = b.dataset.mseg; ls.set('trip-mseg', moneySeg); haptic('soft'); renderMoney(); return true; }
+  if ((b = q('[data-mflt]'))) { const f = b.dataset.mflt; if (f !== 'all' && !(me && people().includes(me))) { moneyListF = f; toast('Выбери себя, чтобы включить фильтр'); openMe(false); return true; } moneyListF = f; haptic('soft'); renderMoney(); return true; }
+  if ((b = q('[data-mfltjump]'))) { moneySeg = 'list'; ls.set('trip-mseg', 'list'); moneyListF = b.dataset.mfltjump; haptic('soft'); renderMoney(); return true; }
+  if ((b = q('[data-wflt]'))) { walletF = b.dataset.wflt; haptic('soft'); if (walletFKey) openWallet(walletFKey); return true; }
   if ((b = q('[data-paydebt]'))) { const t = mDeals[+b.dataset.paydebt]; if (t) { const wf = walletInfo(t.from), wt = walletInfo(t.to); openExpense(null, { kind: 'tr', payer: wf.members.includes(me) ? me : wf.members[0], recv: wt.members.includes(me) ? me : wt.members[0], amount: t.amount, cur: baseCur() }); } return true; }
   if ((b = q('[data-mwallet]'))) { openWallet(b.dataset.mwallet); return true; }
   if ((b = q('[data-mperson]'))) { openPerson(b.dataset.mperson); return true; }
@@ -4942,7 +5032,7 @@ document.addEventListener('click', e => {
   const pg = T.closest('[data-pgrp]'); if (pg && !T.closest('button')) { const k = pg.dataset.pgrp; if (openPlaceCities.has(k)) openPlaceCities.delete(k); else openPlaceCities.add(k); haptic('soft'); renderPlaces(); return; }
   if (T.closest('[data-meta]')) { openMetaForm(); return; }
   const gt = T.closest('[data-go]'); if (gt) { const [t, s] = gt.dataset.go.split(':'); if (s) bookSeg = s; if (t === 'notes') notesSeg = 'notes'; go(t); return; }
-  const v = T.closest('[data-view]'); if (v) { if (pend.size && v.dataset.view !== view) return toast('Сначала сохрани или отмени отметки в сводке'); view = v.dataset.view; ls.set('trip-view', view); haptic(); render(); return; }
+  const v = T.closest('[data-view]'); if (v) { if (pend.size && v.dataset.view !== view) return toast('Сначала сохрани или отмени отметки в сводке'); if (v.dataset.view === 'all' && view !== 'all') moneyListF = 'all'; view = v.dataset.view; ls.set('trip-view', view); haptic(); render(); return; }
   const bs = T.closest('[data-bseg]'); if (bs) { bookSeg = bs.dataset.bseg; bookOpen = null; renderBook(); return; }
   const pv = T.closest('[data-pview]'); if (pv) { placesView = pv.dataset.pview; mapBackDrop(); render(); return; }
   const pc = T.closest('[data-pcity]'); if (pc) { placeCity = pc.dataset.pcity; renderPlaces(); return; }
