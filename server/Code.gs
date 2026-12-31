@@ -1185,16 +1185,17 @@ function parseReceiptWithGemini(b64, mime, caption, d, todayIso, curHint) {
   ].join('\n');
   const body = {
     contents: [{ parts: [{ inline_data: { mime_type: mime, data: b64 } }, { text: prompt }] }],
-    generationConfig: { responseMimeType: 'application/json', thinkingConfig: { thinkingBudget: 0 }, temperature: 0.1, maxOutputTokens: 1800 }
+    generationConfig: { responseMimeType: 'application/json', thinkingConfig: { thinkingBudget: 0 }, temperature: 0.1, maxOutputTokens: 2600 }
   };
-  const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+  const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-flash'];
   for (let i = 0; i < models.length; i++) {
+    if (i > 0) Utilities.sleep(1600);
     try {
       const r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + models[i] + ':generateContent?key=' + encodeURIComponent(key), {
         method: 'post', contentType: 'application/json', payload: JSON.stringify(body), muteHttpExceptions: true
       });
       const code = r.getResponseCode();
-      if (code === 429 || code === 503) continue;
+      if (code === 429 || code === 503 || code === 500) { console.log('receipt gemini ' + models[i] + ' http ' + code + ' retry'); continue; }
       if (code !== 200) { console.log('receipt gemini ' + models[i] + ' http ' + code); return null; }
       const j = JSON.parse(r.getContentText());
       let txt = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts && j.candidates[0].content.parts[0] && j.candidates[0].content.parts[0].text;
@@ -1435,6 +1436,13 @@ function handleInboxCallback(cq, act, rid, chat, trip, msg, isGroup) {
     }
     if (rec.note) noteLines.push(rec.note);
     const now = Date.now(), eid = genUid();
+    const recItems = Array.isArray(rec.items) && rec.items.length ? rec.items.map(function (it) {
+      return cleanObj({ id: it.id, name: it.name, orig: it.orig || undefined, qty: it.qty > 1 ? it.qty : undefined, price: Number(it.price) || 0, who: ppl });
+    }) : [];
+    const receiptObj = recItems.length ? cleanObj({
+      items: recItems, source: rec.source || 'photo', fileId: rec.fileId || undefined,
+      tax: rec.tax || undefined, discount: rec.discount || undefined
+    }) : undefined;
     const exp = cleanObj({
       kind: 'exp',
       title: rec.title || 'Чек',
@@ -1447,6 +1455,7 @@ function handleInboxCallback(cq, act, rid, chat, trip, msg, isGroup) {
       date: rec.date || Utilities.formatDate(new Date(now), 'UTC', 'yyyy-MM-dd'),
       note: noteLines.join('\n') || undefined,
       files: rec.files || undefined,
+      receipt: receiptObj,
       createdAt: now,
       createdBy: by,
       updatedAt: now,

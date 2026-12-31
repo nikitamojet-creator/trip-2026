@@ -628,6 +628,11 @@ details.adv>summary::-webkit-details-marker{display:none}
 .ib-trow .av{width:24px;height:24px;font-size:11px}
 .ib-trow b{display:block;font-size:13.5px;font-variant-numeric:tabular-nums;white-space:nowrap}
 .ib-trow small{display:block;font-size:11px;color:var(--hint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ib-reopen{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:10px 12px;border-radius:14px;border:1.5px solid color-mix(in srgb,var(--link) 35%,var(--line));background:color-mix(in srgb,var(--link) 8%,var(--bg2));color:var(--text);margin:12px 0 4px;cursor:pointer}
+.ib-reopen>span:first-child{font-size:20px;flex:none}
+.ib-reopen b{display:block;font-size:14px;line-height:1.25}
+.ib-reopen small{display:block;font-size:12px;color:var(--hint);margin-top:1px}
+.ib-reopen:active{transform:scale(.985)}
 /* расписание напоминаний о чеках */
 .ib-cfg{background:var(--bg2);border-radius:14px;padding:10px 12px;margin:6px 0 10px;border:1px solid var(--line)}
 .ib-cfg-l{font-size:12px;font-weight:600;color:var(--hint);margin:0 0 6px}
@@ -3687,6 +3692,7 @@ function exHtml() {
     <input id="exTitle" placeholder="${k === 'inc' ? 'Например: вернули залог за байк' : 'Например: ужин, такси, продукты'}" value="${esc(exf.title)}" enterkeyhint="done" aria-label="Название">
     ${k === 'exp' ? `<div class="chips" style="margin-top:8px">${Object.entries(ECATS).map(([c, [i, l]]) => `<button type="button" class="chip ${exf.cat === c ? 'on' : ''}" data-excat="${c}">${i} ${l}</button>`).join('')}</div>` : ''}
     <div class="mq">${k === 'inc' ? 'У кого теперь эти деньги?' : 'Кто платил?'}</div>${who('expayer', p => p === exf.payer)}
+    ${k === 'exp' && exf.id ? (() => { const er = extractExpenseReceipt(data.expenses?.[exf.id]); return er ? `<button type="button" class="ib-reopen" data-exreceipt="${esc(exf.id)}"><span>🧾</span><span class="grow"><b>Поправить по позициям чека</b><small>${er.items.length} ${plural(er.items.length, 'позиция', 'позиции', 'позиций')} · разбор в 1 тап</small></span><span style="color:var(--link);font-size:13px;font-weight:700">Открыть ›</span></button>` : ''; })() : ''}
     <div class="mq"><span>${k === 'inc' ? 'На кого делим?' : 'За кого?'}</span><button type="button" class="mall" data-exall>${allOn ? 'снять всех' : 'выбрать всех'}</button></div>${who('exppl', p => exf.ppl.includes(p))}
     <div id="exSplit">${exSplitHtml()}</div>`;
   h += `<div class="mq">Когда?</div><div class="mdate"><button type="button" class="chip ${exf.date === today ? 'on' : ''}" data-exday="0">Сегодня</button><button type="button" class="chip ${exf.date === addDays(today, -1) ? 'on' : ''}" data-exday="-1">Вчера</button><input type="date" id="exDate" value="${esc(exf.date)}" aria-label="Дата"></div>
@@ -3759,14 +3765,57 @@ async function exSave() {
   const files = { ...(liveOld ? (liveOld.files || {}) : st.files), ...uploaded };
   st.rm.forEach(f => { delete files[f]; });
   out.files = Object.keys(files).length ? files : undefined;
+  if (k === 'exp' && (liveOld?.receipt || old?.receipt)) out.receipt = liveOld?.receipt || old.receipt;
   if (k !== 'tr') ls.set('trip-lastcur-' + TRIP, st.cur);
   put('expenses', st.id || uid(), out); haptic('medium'); if (exf === st) closeSheet();
   toast(old ? 'Сохранено' : k === 'tr' ? 'Перевод записан' : k === 'inc' ? 'Доход записан' : 'Трата записана');
 }
 
 /* --- неразобранные чеки (inbox) и разбор позиций в 1 тап --- */
-let ibf = null, ibSaveT = 0, _ibOpenedQ = false;
+let ibf = null, ibSaveT = 0, _ibOpenedQ = false, _ibUploading = false, _ibParseQ = [], _ibParsing = false;
 const inboxList = () => list('inbox').filter(x => x && (x.title || x.fileId)).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+function extractExpenseReceipt(exp) {
+  if (!exp || (exp.kind || 'exp') !== 'exp') return null;
+  const P = people();
+  const fileIds = Object.keys(exp.files || {});
+  const recFileId = exp.receipt?.fileId || fileIds.find(f => exp.files[f]?.kind === 'receipt') || fileIds.find(f => !exp.files[f]?.type?.includes('pdf')) || '';
+  if (exp.receipt && Array.isArray(exp.receipt.items) && exp.receipt.items.length) {
+    const items = exp.receipt.items.map((x, i) => ({
+      id: x.id || ('i' + (i + 1)), name: x.name || 'Позиция', orig: x.orig || '',
+      qty: Math.max(1, +x.qty || 1), price: +x.price || 0,
+      who: Array.isArray(x.who) && x.who.length ? x.who.filter(p => P.includes(p)) : (Array.isArray(exp.ppl) ? exp.ppl.filter(p => P.includes(p)) : [...P])
+    }));
+    const noteLines = String(exp.note || '').split('\n').filter(l => l.trim() && !l.trim().startsWith('• '));
+    return { items, source: exp.receipt.source || (recFileId ? 'photo' : 'cash'), fileId: recFileId, tax: +exp.receipt.tax || 0, discount: +exp.receipt.discount || 0, extraNote: noteLines.join('\n') };
+  }
+  // обратная совместимость: восстанавливаем позиции из текстовой расшифровки в комментарии (если чек разобрали до обновления)
+  const rawLines = String(exp.note || '').split('\n'), parsed = [], extra = [];
+  rawLines.forEach((line, idx) => {
+    const s = line.trim(); if (!s) return;
+    const m1 = /^•\s+(.+?)\s+\(([\d\s\u00a0.,]+)[^)]*\)\s*[—–-]\s*(.+)$/.exec(s);
+    if (m1) {
+      const pr = num(m1[2]);
+      if (pr > 0) {
+        const wRaw = m1[3].trim();
+        const who = /^все$/i.test(wRaw) ? [...P] : wRaw.split(/,\s*/).map(x => x.trim()).filter(p => P.includes(p));
+        parsed.push({ id: 'i' + (idx + 1), name: m1[1].trim(), orig: '', qty: 1, price: pr, who: who.length ? who : [...(exp.ppl || P)] });
+        return;
+      }
+    }
+    const m2 = /^•\s+(.+?)\s*[—–-]\s*([\d\s\u00a0.,]+)\s*\S*$/.exec(s);
+    if (m2) {
+      const pr = num(m2[2]);
+      if (pr > 0) { parsed.push({ id: 'i' + (idx + 1), name: m2[1].trim(), orig: '', qty: 1, price: pr, who: [...(exp.ppl || P)] }); return; }
+    }
+    extra.push(line);
+  });
+  if (parsed.length) return { items: parsed, source: recFileId ? 'photo' : 'cash', fileId: recFileId, tax: 0, discount: 0, extraNote: extra.join('\n').trim() };
+  const hasReceiptFile = Object.values(exp.files || {}).some(m => m?.kind === 'receipt');
+  if (hasReceiptFile) {
+    return { items: [{ id: 'i1', name: exp.title || 'Чек', orig: '', qty: 1, price: +exp.amount || 0, who: [...(exp.ppl || P)] }], source: 'photo', fileId: recFileId, tax: 0, discount: 0, extraNote: String(exp.note || '').trim() };
+  }
+  return null;
+}
 function inboxBannerHtml() {
   const L = inboxList();
   if (!L.length) return '';
@@ -3850,7 +3899,7 @@ function openInboxAdd() {
   if (people().length < 2) { toast('Сначала добавь участников'); return openMe(false); }
   openSheet(`<h2>📷 Добавить чек</h2>
     <div class="muted" style="margin:-6px 0 12px">Чек попадёт в «Неразобранное» — можно разобрать позиции в 1 тап сейчас или позже.</div>
-    <label class="drop" style="margin-bottom:14px;cursor:pointer">
+    <label class="drop" id="ibPhotoDrop" style="margin-bottom:14px;cursor:pointer">
       <b style="display:block;font-size:15.5px;margin-bottom:2px">📷 Сфотать или выбрать фото чека</b>
       <small>можно сразу несколько · ИИ сам распознает позиции и переведёт на русский</small>
       <input type="file" id="ibPhotoInp" accept="image/*" multiple hidden>
@@ -3866,62 +3915,93 @@ function openInboxAdd() {
     <div class="muted mnote" style="margin-top:14px;text-align:center">💡 В Telegram можно просто кидать фото чеков в личку боту (без тегов) или нажать «💵 Чек (наличка)» внизу чата.</div>`);
 }
 async function handleInboxPhotos(fileList) {
+  if (_ibUploading) return;
   const files = [...(fileList || [])].filter(Boolean);
   if (!files.length) return;
   if (people().length < 2) { toast('Сначала добавь участников'); return openMe(false); }
+  _ibUploading = true;
+  const drop = $('#ibPhotoDrop');
+  if (drop) { drop.style.pointerEvents = 'none'; drop.style.opacity = '.65'; drop.innerHTML = `<b style="display:block;font-size:15.5px">⏳ Загружаю фото (1 из ${files.length})…</b><small>не нажимай повторно, скоро откроется разбор</small>`; }
   const today = todayKey(), cur = defCur(today), payer = people().includes(me) ? me : people()[0];
   let firstId = '';
-  toast(files.length > 1 ? `Загружаю чеки (${files.length})…` : 'Загружаю и распознаю чек…', 2500);
-  for (const f of files) {
-    try {
-      const [fid, meta] = await saveFile(f);
-      const rid = uid(), now = Date.now();
-      if (!firstId) firstId = rid;
-      const canAi = !!(CFG.sendUrl && online && mode === 'fb');
-      const rec = {
-        title: 'Чек', date: today, cur, total: 0, cat: 'food', payer,
-        status: canAi ? 'parsing' : (CFG.sendUrl ? 'pending' : 'ready'),
-        source: 'photo', fileId: fid, files: { [fid]: { ...meta, kind: 'receipt' } },
-        items: [], by: author() || payer, createdAt: now, updatedAt: now
-      };
-      putSilent('inbox', rid, rec);
-      if (canAi) parseInboxReceipt(rid, fid, cur);
-    } catch (err) { toast(err.message || 'Не удалось сохранить фото'); }
+  const created = [];
+  try {
+    for (let i = 0; i < files.length; i++) {
+      if (drop && files.length > 1) drop.innerHTML = `<b style="display:block;font-size:15.5px">⏳ Загружаю фото (${i + 1} из ${files.length})…</b><small>не нажимай повторно, скоро откроется разбор</small>`;
+      try {
+        const [fid, meta] = await saveFile(files[i]);
+        const rid = uid(), now = Date.now();
+        if (!firstId) firstId = rid;
+        const canAi = !!(CFG.sendUrl && online && mode === 'fb');
+        const rec = {
+          title: 'Чек', date: today, cur, total: 0, cat: 'food', payer,
+          status: canAi ? 'parsing' : (CFG.sendUrl ? 'pending' : 'ready'),
+          source: 'photo', fileId: fid, files: { [fid]: { ...meta, kind: 'receipt' } },
+          items: [], by: author() || payer, createdAt: now, updatedAt: now
+        };
+        putSilent('inbox', rid, rec);
+        if (canAi) created.push({ rid, fid, cur });
+      } catch (err) { toast(err.message || 'Не удалось сохранить фото'); }
+    }
+  } finally { _ibUploading = false; }
+  if (firstId) {
+    haptic('medium');
+    openInboxItem(firstId);
+    created.forEach(x => ibEnqueueParse(x.rid, x.fid, x.cur));
   }
-  if (firstId) { haptic('medium'); openInboxItem(firstId); }
 }
 function putSilent(sec, id, obj) {
   const val = clean({ ...obj, updatedAt: Date.now(), updatedBy: author() || undefined });
-  sheetPoke();
+  (data[sec] ||= {})[id] = val;
+  saveCache(); render(); sheetPoke();
   if (mode === 'fb') fbWrite(`${sec}/${id}`, val);
-  else { (data[sec] ||= {})[id] = val; saveCache(); render(); }
+}
+function ibEnqueueParse(rid, fid, curHint) {
+  if (_ibParseQ.some(x => x.rid === rid)) return;
+  _ibParseQ.push({ rid, fid, curHint });
+  if (!_ibParsing) ibRunParseQueue();
+}
+async function ibRunParseQueue() {
+  if (_ibParsing) return;
+  _ibParsing = true;
+  try {
+    while (_ibParseQ.length) {
+      const job = _ibParseQ.shift();
+      await parseInboxReceipt(job.rid, job.fid, job.curHint);
+      if (_ibParseQ.length) await new Promise(r => setTimeout(r, 900)); // не шлём 2 чека в одну миллисекунду (лимит Gemini)
+    }
+  } finally { _ibParsing = false; }
 }
 async function parseInboxReceipt(rid, fid, curHint) {
   if (!CFG.sendUrl || !online) return;
   const curRec = data.inbox?.[rid];
-  if (curRec && curRec.status !== 'parsing') putSilent('inbox', rid, { ...curRec, status: 'parsing' });
-  if (ibf && ibf.id === rid) { ibf.status = 'parsing'; ibPaint(); }
-  try {
-    const j = await botPost({ a: 'parse_receipt', f: fid, rid, cur: curHint || '' });
-    if (j?.ok && j.parsed) {
-      const p = j.parsed, live = data.inbox?.[rid];
-      if (live) {
-        const merged = { ...live, title: p.title || live.title, date: p.date || live.date, cur: curEnsure(p.cur) || live.cur, total: +p.total || 0, tax: +p.tax || 0, discount: +p.discount || 0, cat: p.cat || live.cat, items: Array.isArray(p.items) ? p.items : [], status: 'ready' };
-        if (mode !== 'fb') putSilent('inbox', rid, merged);
-        if (ibf && ibf.id === rid) { Object.assign(ibf, { title: merged.title, date: merged.date, cur: merged.cur, total: merged.total ? inpN(merged.total, 2) : '', tax: merged.tax, discount: merged.discount, cat: merged.cat, items: merged.items.map(x => ({ ...x, who: [...(x.who || [])] })), status: 'ready' }); ibPaint(); }
-        toast('✨ Чек распознан');
+  if (!curRec) return;
+  if (curRec.status !== 'parsing') putSilent('inbox', rid, { ...curRec, status: 'parsing' });
+  if (ibf && !ibf.expId && ibf.id === rid) { ibf.status = 'parsing'; ibPaint(); }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const j = await botPost({ a: 'parse_receipt', f: fid, rid, cur: curHint || '' });
+      if (j?.ok && j.parsed) {
+        const p = j.parsed, live = data.inbox?.[rid];
+        if (live) {
+          const merged = { ...live, title: p.title || live.title, date: p.date || live.date, cur: curEnsure(p.cur) || live.cur, total: +p.total || 0, tax: +p.tax || 0, discount: +p.discount || 0, cat: p.cat || live.cat, items: Array.isArray(p.items) ? p.items : [], status: 'ready' };
+          (data.inbox ||= {})[rid] = clean(merged); saveCache(); render();
+          if (ibf && !ibf.expId && ibf.id === rid) { Object.assign(ibf, { title: merged.title, date: merged.date, cur: merged.cur, total: merged.total ? inpN(merged.total, 2) : '', tax: merged.tax, discount: merged.discount, cat: merged.cat, items: merged.items.map(x => ({ ...x, who: [...(x.who || [])] })), status: 'ready' }); ibPaint(); }
+          toast(`✨ Распознан: ${merged.title}`);
+        }
+        return;
       }
-      return;
-    }
-  } catch (err) { console.error(err); }
+    } catch (err) { console.error(err); }
+    if (attempt === 0) await new Promise(r => setTimeout(r, 2200));
+  }
   const live = data.inbox?.[rid];
   if (live) putSilent('inbox', rid, { ...live, status: 'failed' });
-  if (ibf && ibf.id === rid) { ibf.status = 'failed'; ibPaint(); }
-  toast('Не удалось распознать чек — можно заполнить вручную');
+  if (ibf && !ibf.expId && ibf.id === rid) { ibf.status = 'failed'; ibPaint(); }
+  toast('Не удалось распознать чек — можно повторить или заполнить вручную');
 }
 function syncPendingInbox() {
   if (!CFG.sendUrl || !online || mode !== 'fb') return;
-  inboxList().filter(x => x.status === 'pending' && x.fileId).forEach(x => parseInboxReceipt(x.id, x.fileId, x.cur));
+  inboxList().filter(x => x.status === 'pending' && x.fileId).forEach(x => ibEnqueueParse(x.id, x.fileId, x.cur));
 }
 function addInboxCash(rawText) {
   const p = parseCashLocal(rawText);
@@ -3972,8 +4052,28 @@ function openInboxItem(rid) {
   ibf = st;
   loadInboxThumbs();
 }
+function openExpenseReceipt(expId) {
+  const exp = data.expenses?.[expId];
+  if (!exp) return toast('Трата не найдена');
+  const er = extractExpenseReceipt(exp);
+  if (!er) return toast('У этой траты нет позиций чека');
+  const cur = curEnsure(exp.cur) || baseCur();
+  const st = {
+    id: expId, expId, title: exp.title || 'Чек', date: exp.date || todayKey(), cur,
+    total: +exp.amount > 0 ? inpN(+exp.amount, 2) : '', tax: er.tax || 0, discount: er.discount || 0,
+    cat: exp.cat || 'food', payer: people().includes(exp.payer) ? exp.payer : (people()[0] || ''),
+    status: 'ready', source: er.source || 'photo',
+    fileId: er.fileId || '', files: exp.files || null, note: er.extraNote || '',
+    items: er.items.map((x, i) => ({ ...x, id: x.id || ('i' + (i + 1)), who: [...(x.who || [])] })),
+    editIdx: -1, addItem: false
+  };
+  ibf = st;
+  openSheet(ibHtml(), { key: 'exprec:' + expId, foot: ibFoot(), reopen: () => { if (!data.expenses?.[expId]) return false; openExpenseReceipt(expId); } });
+  ibf = st;
+  loadInboxThumbs();
+}
 function ibRemoteSync() {
-  if (!ibf || !sheetOn) return;
+  if (!ibf || ibf.expId || !sheetOn) return;
   const live = data.inbox?.[ibf.id];
   if (!live) return;
   if (document.activeElement?.closest?.('#sheetIn input, #sheetIn select, #sheetIn textarea')) return;
@@ -4003,7 +4103,7 @@ function ibSyncFields() {
   if (d && d.value) ibf.date = d.value;
 }
 function ibSaveDraft(immediate) {
-  if (!ibf) return;
+  if (!ibf || ibf.expId) return;
   const st = ibf;
   const run = () => {
     const prev = data.inbox?.[st.id]; if (!prev) return;
@@ -4024,11 +4124,11 @@ function ibPaint() {
   loadInboxThumbs();
 }
 function ibHtml() {
-  const st = ibf, P = people(), L = inboxList(), pos = L.findIndex(x => x.id === st.id);
+  const st = ibf, isEdit = !!st.expId, P = people(), L = isEdit ? [] : inboxList(), pos = L.findIndex(x => x.id === st.id);
   const cur = curEnsure(st.cur) || baseCur(), dec = curDec(cur), total = rnd(num(st.total), dec);
   const calc = calcInboxSplit(st), base = baseCur(), rate = tripRate(cur) || 0;
   const curs = [...new Set([cur, base, ...stopsSorted().map(curOfStop), 'THB', 'IDR', 'RUB', 'USD', 'EUR'].filter(curEnsure))];
-  const navBtns = L.length > 1 ? `<button type="button" class="chip" style="padding:4px 9px;font-size:12.5px" data-iblist>← Все (${L.length})</button>
+  const navBtns = !isEdit && L.length > 1 ? `<button type="button" class="chip" style="padding:4px 9px;font-size:12.5px" data-iblist>← Все (${L.length})</button>
     <span class="ib-nav"><button type="button" data-ibgo="${pos > 0 ? esc(L[pos - 1].id) : ''}" ${pos <= 0 ? 'disabled' : ''}>‹</button><span>${pos + 1}/${L.length}</span><button type="button" data-ibgo="${pos >= 0 && pos < L.length - 1 ? esc(L[pos + 1].id) : ''}" ${pos < 0 || pos >= L.length - 1 ? 'disabled' : ''}>›</button></span>` : '';
   const picBar = st.fileId ? `<button type="button" class="ib-picbar" data-file="${esc(st.fileId)}"><span class="ib-thumb" data-ibthumb="${esc(st.fileId)}">🧾</span><div class="grow"><b style="font-size:14px;display:block">Фото чека</b><small class="muted" style="font-size:12px">Нажми, чтобы увеличить и сверить</small></div><span style="color:var(--link);font-size:13px;font-weight:600">Открыть ›</span></button>` : '';
   const statBar = st.status === 'parsing' ? `<div class="ib-stat">✨ Распознаю позиции чека через ИИ…</div>`
@@ -4070,7 +4170,7 @@ function ibHtml() {
     const eqBase = cur !== base && rate > 0 ? `≈ ${fmtM(v * rate)}` : '';
     return `<div class="ib-trow">${av(p)}<div class="grow" style="min-width:0"><b>${fmtM(v, cur)}</b><small>${esc(p)}${eqBase ? ' · ' + eqBase : ''}</small></div></div>`;
   }).join('');
-  return `<div class="ib-head"><h2>${st.source === 'cash' ? '💵' : '🧾'} Разбор чека</h2>${navBtns}${L.length <= 1 ? '<button type="button" class="chip link" style="padding:4px 9px;font-size:12.5px" data-ibcam>＋ Чек</button>' : ''}</div>
+  return `<div class="ib-head"><h2>${st.source === 'cash' ? '💵' : '🧾'} ${isEdit ? 'Позиции чека' : 'Разбор чека'}</h2>${isEdit ? `<button type="button" class="chip" style="padding:4px 9px;font-size:12.5px" data-exp="${esc(st.expId)}">← К трате</button>` : ''}${navBtns}${!isEdit && L.length <= 1 ? '<button type="button" class="chip link" style="padding:4px 9px;font-size:12.5px" data-ibcam>＋ Чек</button>' : ''}</div>
     ${picBar}${statBar}
     <div class="sec ib-meta">
       <input id="ibTitle" value="${esc(st.title)}" placeholder="Название места или траты" style="background:var(--card)!important;height:40px!important;font-weight:600">
@@ -4098,23 +4198,28 @@ function ibFoot() {
   if (!ibf) return '';
   const cur = curEnsure(ibf.cur) || baseCur(), total = rnd(num(ibf.total), curDec(cur));
   const calc = calcInboxSplit(ibf), amt = total > 0 ? total : calc.itemsSum;
+  if (ibf.expId) {
+    return `<div class="mfoot"><button type="button" class="btn" data-close>Отмена</button><button type="button" class="btn pri" data-ibdone>✓ Сохранить${amt > 0 ? ' · ' + fmtM(amt, cur) : ''}</button></div>`;
+  }
   return `<div class="mfoot"><button type="button" class="btn del" data-ibdel aria-label="Удалить чек">🗑</button><button type="button" class="btn" data-close>Позже</button><button type="button" class="btn pri" data-ibdone>✓ В расходы${amt > 0 ? ' · ' + fmtM(amt, cur) : ''}</button></div>`;
 }
 function ibFinalize(forceEqual) {
   if (!ibf) return;
   ibSyncFields();
-  const st = ibf, P = people(), cur = curEnsure(st.cur) || baseCur(), base = baseCur(), dec = curDec(cur);
+  const st = ibf, isEdit = !!st.expId, P = people(), cur = curEnsure(st.cur) || baseCur(), base = baseCur(), dec = curDec(cur);
   let total = rnd(num(st.total), dec);
   const calc = calcInboxSplit(st);
   if (!(total > 0) && calc.itemsSum > 0) total = calc.itemsSum;
   if (!(total > 0)) { toast('Впиши итоговую сумму чека'); $('#ibTotal')?.focus(); return; }
   if (!st.payer) return toast('Выбери, кто платил');
-  const rate = cur === base ? undefined : (tripRate(cur) || undefined);
+  const oldExp = isEdit ? data.expenses?.[st.expId] : null;
+  const keepOldRate = oldExp && oldExp.cur === cur && +oldExp.rate > 0;
+  const rate = cur === base ? undefined : (keepOldRate ? +oldExp.rate : (tripRate(cur) || undefined));
   if (cur !== base && !rate) return toast(`Нет курса ${cur} → ${base}. Открой интернет или задай курс в настройках расходов.`);
 
   const assignedCount = st.items.length - calc.unassignedCount;
   if (!forceEqual && calc.unassignedCount > 0 && assignedCount > 0) {
-    return confirmBox(`Нераспределённые позиции (${calc.unassignedCount} шт.) поделить поровну на всех?`, ok => {
+    return confirmBox(`На этом чеке остались нераспределённые позиции (${calc.unassignedCount} шт.) — поделить их поровну на всех?`, ok => {
       if (!ok || !ibf) return;
       ibf.items.forEach(it => { if (!it.who.length) it.who = [...P]; });
       ibFinalize(false);
@@ -4141,28 +4246,43 @@ function ibFinalize(forceEqual) {
     });
   }
   if (st.note) noteLines.push(st.note);
+  const savedItems = st.items.map(x => clean({
+    id: x.id, name: x.name, orig: x.orig || undefined, qty: x.qty > 1 ? x.qty : undefined,
+    price: rnd(+x.price || 0, dec), who: doEqual ? [...P] : (x.who.length ? [...x.who] : [...P])
+  }));
+  const receiptObj = savedItems.length ? clean({
+    items: savedItems, source: st.source || 'photo',
+    fileId: st.fileId || Object.keys(st.files || {})[0] || undefined,
+    tax: st.tax || undefined, discount: st.discount || undefined
+  }) : undefined;
   const out = clean({
     kind: 'exp', title: st.title.trim() || 'Чек', cat: st.cat || 'food',
     amount: total, cur, rate: rate ? +rate.toPrecision(8) : undefined,
+    customRate: keepOldRate && oldExp.customRate ? true : undefined,
     payer: st.payer, ppl, split, parts, date: st.date || todayKey(),
-    note: noteLines.join('\n') || undefined, files: st.files || undefined,
-    createdAt: Date.now(), createdBy: author() || undefined
+    note: noteLines.join('\n') || undefined,
+    files: (oldExp?.files || st.files) || undefined,
+    receipt: receiptObj,
+    createdAt: oldExp?.createdAt || Date.now(),
+    createdBy: oldExp ? oldExp.createdBy : (author() || undefined)
   });
-  const rid = st.id;
   clearTimeout(ibSaveT);
+  if (isEdit) {
+    put('expenses', st.expId, out);
+    haptic('medium');
+    sheetBack = [];
+    closeSheet();
+    toast('✓ Позиции чека обновлены');
+    return;
+  }
+  const rid = st.id, titleSaved = out.title;
   withLog('', () => { put('expenses', uid(), out); del('inbox', rid); });
   ls.set('trip-lastcur-' + TRIP, cur);
   haptic('medium');
-  const next = inboxList().filter(x => x.id !== rid);
-  if (next.length) {
-    toast(`✓ В расходы! Осталось разобрать: ${next.length}`);
-    sheetBack = [];
-    openInboxItem(next[0].id);
-  } else {
-    toast('✓ Все чеки разобраны 🎉');
-    sheetBack = [];
-    closeSheet();
-  }
+  const rem = inboxList().filter(x => x.id !== rid).length;
+  sheetBack = [];
+  closeSheet();
+  toast(rem ? `✓ «${titleSaved}» в расходах · осталось чеков: ${rem}` : `✓ «${titleSaved}» в расходах 🎉`, 2800);
 }
 function openInboxFromQuery() {
   if (!INBOX_Q || _ibOpenedQ) return;
@@ -4181,10 +4301,11 @@ function inboxClick(e, T) {
   if (q('[data-ibcam]')) { openInboxAdd(); return true; }
   if (q('[data-ibopen]')) { openInboxList(); return true; }
   if ((b = q('[data-ibpick]'))) { openInboxItem(b.dataset.ibpick); return true; }
+  if ((b = q('[data-exreceipt]'))) { openExpenseReceipt(b.dataset.exreceipt); return true; }
   if (!ibf || !q('#sheet')) return false;
   if (q('[data-iblist]')) { ibSaveDraft(true); sheetBack = []; openInboxList(); return true; }
   if ((b = q('[data-ibgo]'))) { if (b.dataset.ibgo) { ibSaveDraft(true); sheetBack = []; openInboxItem(b.dataset.ibgo); } return true; }
-  if (q('[data-ibparse]')) { if (ibf.fileId) parseInboxReceipt(ibf.id, ibf.fileId, ibf.cur); return true; }
+  if (q('[data-ibparse]')) { if (ibf.fileId && !ibf.expId) ibEnqueueParse(ibf.id, ibf.fileId, ibf.cur); return true; }
   if ((b = q('[data-ibpayer]'))) { ibSyncFields(); ibf.payer = b.dataset.ibpayer; haptic('soft'); ibPaint(); ibSaveDraft(); return true; }
   if ((b = q('[data-ibwho]'))) {
     ibSyncFields(); const [i, p] = b.dataset.ibwho.split('|'), it = ibf.items[+i]; if (!it) return true;
