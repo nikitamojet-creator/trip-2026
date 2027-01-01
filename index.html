@@ -4002,7 +4002,7 @@ async function parseInboxReceipt(rid, fid, curHint, dayHint, b64) {
             const safeDt = /^202[5-8]-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/.test(String(p.date || '')) ? p.date : live.date;
             const merged = { ...live, title: p.title || live.title, date: safeDt, cur: curEnsure(p.cur) || live.cur, total: +p.total || 0, tax: +p.tax || 0, discount: +p.discount || 0, cat: p.cat || live.cat, items: Array.isArray(p.items) ? p.items : [], status: 'ready' };
             (data.inbox ||= {})[rid] = clean(merged); saveCache(); render();
-            if (ibf && !ibf.expId && ibf.id === rid) { Object.assign(ibf, { title: merged.title, date: merged.date, cur: merged.cur, total: merged.total ? inpN(merged.total, 2) : '', tax: merged.tax, discount: merged.discount, cat: merged.cat, items: merged.items.map(x => ({ ...x, who: [...(x.who || [])] })), status: 'ready' }); ibPaint(); }
+            if (ibf && !ibf.expId && ibf.id === rid) { Object.assign(ibf, { title: merged.title, date: merged.date, cur: merged.cur, total: merged.total ? inpN(merged.total, 2) : '', tax: merged.tax, discount: merged.discount, cat: merged.cat, items: merged.items.map(x => ({ ...x, who: [...(x.who || [])] })), status: 'ready', dirty: false, remoteAt: Date.now() }); ibPaint(); }
             toast(`✨ Распознан: ${merged.title}`);
           }
           return;
@@ -4064,7 +4064,7 @@ function openInboxItem(rid) {
     status: rec.status || 'ready', source: rec.source || 'photo',
     fileId: rec.fileId || '', files: rec.files || null, note: rec.note || '',
     items: (Array.isArray(rec.items) ? rec.items : []).map((x, i) => ({ id: x.id || ('i' + (i + 1)), name: x.name || 'Позиция', orig: x.orig || '', qty: Math.max(1, +x.qty || 1), price: +x.price || 0, who: Array.isArray(x.who) ? x.who.filter(p => people().includes(p)) : [] })),
-    editIdx: -1, addItem: false
+    editIdx: -1, addItem: false, dirty: false, remoteAt: rec.updatedAt || rec.createdAt || 0
   };
   ibf = st;
   openSheet(ibHtml(), { key: 'inbox:' + rid, foot: ibFoot(), reopen: () => { if (!data.inbox?.[rid]) return false; openInboxItem(rid); } });
@@ -4099,11 +4099,13 @@ function ibRemoteSync() {
   const live = data.inbox?.[ibf.id];
   if (!live) return;
   if (document.activeElement?.closest?.('#sheetIn input, #sheetIn select, #sheetIn textarea')) return;
+  const liveAt = live.updatedAt || live.createdAt || 0;
   const wasParsing = ibf.status === 'parsing' && live.status !== 'parsing';
-  if (wasParsing) {
+  if (wasParsing || (!ibf.dirty && liveAt > (ibf.remoteAt || 0))) {
     ibf.title = live.title || ibf.title; ibf.date = live.date || ibf.date; ibf.cur = curEnsure(live.cur) || ibf.cur;
     ibf.total = +live.total > 0 ? inpN(+live.total, 2) : ''; ibf.cat = live.cat || ibf.cat; ibf.status = live.status || 'ready';
     ibf.items = (Array.isArray(live.items) ? live.items : []).map((x, i) => ({ id: x.id || ('i' + (i + 1)), name: x.name || 'Позиция', orig: x.orig || '', qty: Math.max(1, +x.qty || 1), price: +x.price || 0, who: Array.isArray(x.who) ? x.who.filter(p => people().includes(p)) : [] }));
+    ibf.remoteAt = liveAt;
     ibPaint(); return;
   }
   // мягко подтягиваем отметки друзей по позициям, если кто-то одновременно тыкает в тот же чек
@@ -4112,8 +4114,9 @@ function ibRemoteSync() {
     live.items.forEach((li, idx) => {
       const lw = Array.isArray(li.who) ? li.who.filter(p => people().includes(p)) : [];
       if (JSON.stringify(lw) !== JSON.stringify(ibf.items[idx].who)) { ibf.items[idx].who = lw; changed = true; }
+      if (li.name && li.name !== ibf.items[idx].name) { ibf.items[idx].name = li.name; ibf.items[idx].orig = li.orig || ''; changed = true; }
     });
-    if (changed) ibPaint();
+    if (changed) { ibf.remoteAt = liveAt; ibPaint(); }
   }
 }
 function ibSyncFields() {
@@ -4124,19 +4127,23 @@ function ibSyncFields() {
   if (c && c.value) ibf.cur = curEnsure(c.value) || ibf.cur;
   if (d && d.value) ibf.date = d.value;
 }
-function ibSaveDraft(immediate) {
+function ibSaveDraft(flushOnly) {
   if (!ibf || ibf.expId || ibf.status === 'parsing') return;
   const st = ibf;
+  if (flushOnly && !st.dirty) return;
+  if (!flushOnly) st.dirty = true;
   const run = () => {
     const prev = data.inbox?.[st.id]; if (!prev) return;
+    st.dirty = false;
     putSilent('inbox', st.id, {
       ...prev, title: st.title.trim() || 'Чек', date: st.date || todayKey(), cur: st.cur,
       total: rnd(num(st.total), curDec(st.cur)), cat: st.cat, payer: st.payer,
       items: st.items.map(x => clean({ id: x.id, name: x.name, orig: x.orig || undefined, qty: x.qty > 1 ? x.qty : undefined, price: rnd(+x.price || 0, curDec(st.cur)), who: x.who.length ? x.who : undefined }))
     });
+    st.remoteAt = data.inbox?.[st.id]?.updatedAt || Date.now();
   };
   clearTimeout(ibSaveT);
-  if (immediate) run(); else ibSaveT = setTimeout(run, 260);
+  if (flushOnly) run(); else ibSaveT = setTimeout(run, 260);
 }
 function ibPaint() {
   if (!ibf) return;
@@ -4152,7 +4159,7 @@ function ibHtml() {
   const curs = [...new Set([cur, base, ...stopsSorted().map(curOfStop), 'THB', 'IDR', 'RUB', 'USD', 'EUR'].filter(curEnsure))];
   const navBtns = !isEdit && L.length > 1 ? `<button type="button" class="chip" style="padding:4px 9px;font-size:12.5px" data-iblist>← Все (${L.length})</button>
     <span class="ib-nav"><button type="button" data-ibgo="${pos > 0 ? esc(L[pos - 1].id) : ''}" ${pos <= 0 ? 'disabled' : ''}>‹</button><span>${pos + 1}/${L.length}</span><button type="button" data-ibgo="${pos >= 0 && pos < L.length - 1 ? esc(L[pos + 1].id) : ''}" ${pos < 0 || pos >= L.length - 1 ? 'disabled' : ''}>›</button></span>` : '';
-  const picBar = st.fileId ? `<button type="button" class="ib-picbar" data-file="${esc(st.fileId)}"><span class="ib-thumb" data-ibthumb="${esc(st.fileId)}">🧾</span><div class="grow"><b style="font-size:14px;display:block">Фото чека</b><small class="muted" style="font-size:12px">Нажми, чтобы увеличить и сверить</small></div><span style="color:var(--link);font-size:13px;font-weight:600">Открыть ›</span></button>` : '';
+  const picBar = st.fileId ? `<div style="display:flex;gap:8px;align-items:stretch;margin-bottom:10px"><button type="button" class="ib-picbar" style="margin-bottom:0;flex:1;min-width:0" data-file="${esc(st.fileId)}"><span class="ib-thumb" data-ibthumb="${esc(st.fileId)}">🧾</span><div class="grow" style="min-width:0"><b style="font-size:14px;display:block">Фото чека</b><small class="muted" style="font-size:12px">Увеличить и сверить</small></div><span style="color:var(--link);font-size:13px;font-weight:600">Открыть ›</span></button>${!isEdit && st.status === 'ready' && (CFG.ocrUrl || CFG.sendUrl) ? `<button type="button" class="chip" style="border-radius:14px;padding:0 12px;height:auto;font-size:13px;flex:none" data-ibparse title="Перераспознать чек через ИИ">↻ ИИ</button>` : ''}</div>` : '';
   const statBar = st.status === 'parsing' ? `<div class="ib-stat"><span class="grow">✨ Распознаю позиции чека через ИИ…</span><button type="button" class="chip link" style="padding:3px 9px;font-size:12px" data-ibparse>↻ Повторить</button></div>`
     : st.status === 'pending' ? `<div class="ib-stat warn"><span class="grow">📴 Снято офлайн — ещё не распознано</span><button type="button" class="chip link" style="padding:4px 10px" data-ibparse>✨ Распознать</button></div>`
     : st.status === 'failed' ? `<div class="ib-stat warn"><span class="grow">⚠️ Не удалось распознать — заполни или повтори</span><button type="button" class="chip link" style="padding:4px 10px" data-ibparse>✨ Повторить</button></div>` : '';
