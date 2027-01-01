@@ -3942,10 +3942,11 @@ async function handleInboxPhotos(fileList) {
         const b64 = rawDataUrl.startsWith('data:image/jpeg;base64,') ? rawDataUrl.slice('data:image/jpeg;base64,'.length) : '';
         const rid = uid(), now = Date.now();
         if (!firstId) firstId = rid;
-        const canAi = !!(CFG.sendUrl && online && mode === 'fb');
+        const hasAi = !!(CFG.ocrUrl || CFG.sendUrl);
+        const canAi = !!(hasAi && online && mode === 'fb');
         const rec = {
           title: 'Чек', date: today, cur, total: 0, cat: 'food', payer,
-          status: canAi ? 'parsing' : (CFG.sendUrl ? 'pending' : 'ready'),
+          status: canAi ? 'parsing' : (hasAi ? 'pending' : 'ready'),
           source: 'photo', fileId: fid, files: { [fid]: { ...meta, kind: 'receipt' } },
           items: [], by: author() || payer, createdAt: now, updatedAt: now
         };
@@ -3983,7 +3984,7 @@ async function ibRunParseQueue() {
   } finally { _ibParsing = false; }
 }
 async function parseInboxReceipt(rid, fid, curHint, dayHint, b64) {
-  if (!CFG.sendUrl || !online) return;
+  if (!(CFG.ocrUrl || CFG.sendUrl) || !online) return;
   const curRec = data.inbox?.[rid];
   if (!curRec) return;
   _ibActiveRids.add(rid);
@@ -3994,7 +3995,7 @@ async function parseInboxReceipt(rid, fid, curHint, dayHint, b64) {
     if (b64 && b64.length < 1300000) { payload.b64 = b64; payload.mime = 'image/jpeg'; }
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const j = await botPost(payload);
+        const j = await ocrPost(payload);
         if (j?.ok && j.parsed) {
           const p = j.parsed, live = data.inbox?.[rid];
           if (live) {
@@ -4016,7 +4017,7 @@ async function parseInboxReceipt(rid, fid, curHint, dayHint, b64) {
   } finally { _ibActiveRids.delete(rid); }
 }
 function syncPendingInbox() {
-  if (!CFG.sendUrl || !online || mode !== 'fb') return;
+  if (!(CFG.ocrUrl || CFG.sendUrl) || !online || mode !== 'fb') return;
   const now = Date.now();
   inboxList().filter(x => x.fileId && (x.status === 'pending' || (x.status === 'parsing' && now - (x.updatedAt || x.createdAt || 0) > 25000)))
     .forEach(x => ibEnqueueParse(x.id, x.fileId, x.cur, x.date));
@@ -5522,6 +5523,18 @@ async function botPost(body) {
   // тело строкой: тогда браузер шлёт простой запрос без предварительной проверки, которую Apps Script не умеет
   try { return await (await fetch(CFG.sendUrl, { method: 'POST', body: JSON.stringify({ t: TRIP, initData: tg.initData, ...body }), signal: ctl.signal })).json(); }
   finally { clearTimeout(tm); }
+}
+async function ocrPost(body) {
+  if (CFG.ocrUrl) {
+    const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 24000);
+    try {
+      const r = await fetch(CFG.ocrUrl, { method: 'POST', body: JSON.stringify({ t: TRIP, ...body }), signal: ctl.signal });
+      const j = await r.json();
+      if (j?.ok) return j;
+    } catch (err) { console.warn('ocrUrl fallback', err); }
+    finally { clearTimeout(tm); }
+  }
+  return CFG.sendUrl ? botPost(body) : null;
 }
 const fvPost = c => botPost({ f: c.fid });
 // Разрешение боту писать первым. true / false, а null значит, что Telegram не ответил (старое приложение): ждём не дольше 25 секунд.
