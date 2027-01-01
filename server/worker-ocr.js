@@ -1,8 +1,9 @@
 /**
  * Cloudflare Worker: ultra-fast receipt OCR edge proxy for Ana7 Travel Mini-App.
  * Secrets (set via Cloudflare API / Wrangler, NEVER in source):
- *   - GEMINI_KEY           (primary Gemini API key)
- *   - GEMINI_KEY_FALLBACK  (optional backup Gemini API key if primary hits 402/429)
+ *   - GEMINI_KEY           (primary Gemini API key — best & fastest Thai/Asian OCR)
+ *   - GEMINI_KEY_FALLBACK  (secondary Gemini API key if primary hits 402/429)
+ *   - OPENAI_API_KEY       (paid OpenAI fallback if all Gemini keys/models fail)
  */
 
 const DB = 'https://trip-guide-ffb87-default-rtdb.europe-west1.firebasedatabase.app';
@@ -145,9 +146,38 @@ async function callGeminiOnce(key, mdl, extra, b64, mime, prompt) {
   return { code: 200, parsed };
 }
 
+async function callOpenAiOnce(key, mdl, b64, mime, prompt) {
+  const body = {
+    model: mdl,
+    response_format: { type: 'json_object' },
+    messages: [{
+      role: 'user',
+      content: [
+        { type: 'text', text: prompt },
+        { type: 'image_url', image_url: { url: `data:${mime};base64,${b64}`, detail: 'high' } }
+      ]
+    }]
+  };
+  if (mdl.startsWith('gpt-5')) body.reasoning_effort = 'none';
+  else body.temperature = 0.1;
+  const r = await fetch('https://api.openai.com/v1/chat/completions', {
+    method: 'POST',
+    headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  if (!r.ok) return { code: r.status };
+  const j = await r.json();
+  let txt = j?.choices?.[0]?.message?.content;
+  if (!txt) return { code: 502 };
+  txt = String(txt).replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  let parsed = JSON.parse(txt);
+  if (Array.isArray(parsed)) parsed = parsed[0];
+  if (!parsed || typeof parsed !== 'object') return { code: 502 };
+  return { code: 200, parsed };
+}
+
 async function parseReceipt(b64, mime, caption, todayIso, curHint, env) {
   const keys = [env.GEMINI_KEY, env.GEMINI_KEY_FALLBACK].map(x => String(x || '').trim()).filter(Boolean);
-  if (!keys.length) return null;
   const prompt = buildPrompt(todayIso, curHint, caption);
   for (let ki = 0; ki < keys.length; ki++) {
     const key = keys[ki];
@@ -159,10 +189,19 @@ async function parseReceipt(b64, mime, caption, todayIso, curHint, env) {
         if (res.code === 200) return { parsed: sanitizeParsedReceipt(res.parsed, todayIso, curHint), model: mdl };
         if (res.code === 402 || res.code === 401 || res.code === 403) { billingDead = true; break; }
         if (res.code === 429 || res.code === 503 || res.code === 500 || res.code === 404 || res.code === 502) continue;
-        return null;
+        break;
       } catch {}
     }
     if (!billingDead && ki === 0 && keys.length > 1) continue;
+  }
+  const oaiKey = String(env.OPENAI_API_KEY || '').trim();
+  if (oaiKey) {
+    for (const mdl of ['gpt-5.4-mini', 'gpt-4.1-mini']) {
+      try {
+        const res = await callOpenAiOnce(oaiKey, mdl, b64, mime, prompt);
+        if (res.code === 200) return { parsed: sanitizeParsedReceipt(res.parsed, todayIso, curHint), model: 'openai:' + mdl };
+      } catch {}
+    }
   }
   return null;
 }
@@ -185,9 +224,10 @@ export default {
       return jsonRes({
         ok: true,
         worker: 'trip-receipt-ocr',
-        version: 1,
+        version: 2,
         gemini: !!String(env.GEMINI_KEY || '').trim(),
         fallbackKey: !!String(env.GEMINI_KEY_FALLBACK || '').trim(),
+        openaiFallback: !!String(env.OPENAI_API_KEY || '').trim(),
         models: MODELS.map(m => m[0])
       });
     }
