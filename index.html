@@ -1120,25 +1120,26 @@ async function replaceAll(d) {
 }
 /* файлы (скрины билетов): сами данные лежат отдельно в files/, в карточке только описание */
 function readAsDataURL(f) { return new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); }); }
-async function compressImage(f) {
+async function compressImage(f, maxSide = 1600, q = 0.82) {
   const url = URL.createObjectURL(f);
   try {
     const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
-    const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const k = Math.min(1, maxSide / Math.max(img.width, img.height));
     const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-    return c.toDataURL('image/jpeg', 0.82);
+    return c.toDataURL('image/jpeg', q);
   } finally { URL.revokeObjectURL(url); }
 }
-async function saveFile(f) {
+async function saveFile(f, opt = {}) {
   const isImg = /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|bmp|heic|heif)$/i.test(f.name || '');
   const isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name || '');
   if (!isImg && !isPdf) throw new Error('Можно картинку или PDF');
   if (isPdf && f.size > 4e6) throw new Error('PDF больше 4 МБ');
   let dataUrl;
-  try { dataUrl = isImg ? await compressImage(f) : await readAsDataURL(f); }
+  try { dataUrl = isImg ? await compressImage(f, opt.maxSide || 1600, opt.quality || 0.82) : await readAsDataURL(f); }
   catch { throw new Error(isImg ? 'Не удалось прочитать фото (попробуй JPEG/PNG или скриншот)' : 'Не удалось прочитать файл'); }
   if (dataUrl.length >= 5900000) throw new Error('Файл слишком большой (макс. ~4 МБ)');
+  if (opt.onData) opt.onData(dataUrl);
   const id = uid(), meta = { name: f.name || 'file', type: isImg ? 'image/jpeg' : 'application/pdf', by: author() || undefined, at: Date.now() };
   if (mode === 'fb') { if (!online) throw new Error('Нет сети. Файл можно прикрепить, когда появится связь'); await fb.set(fb.ref(fb.db, `${fb.root}/files/${id}`), { data: dataUrl, ...clean(meta) }); fileCachePut(id, { data: dataUrl, ...meta }); }
   else (data.files ||= {})[id] = { data: dataUrl, ...meta };
@@ -3773,6 +3774,7 @@ async function exSave() {
 
 /* --- неразобранные чеки (inbox) и разбор позиций в 1 тап --- */
 let ibf = null, ibSaveT = 0, _ibOpenedQ = false, _ibUploading = false, _ibParseQ = [], _ibParsing = false;
+const _ibActiveRids = new Set();
 const inboxList = () => list('inbox').filter(x => x && (x.title || x.fileId)).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 function extractExpenseReceipt(exp) {
   if (!exp || (exp.kind || 'exp') !== 'exp') return null;
@@ -3929,7 +3931,9 @@ async function handleInboxPhotos(fileList) {
     for (let i = 0; i < files.length; i++) {
       if (drop && files.length > 1) drop.innerHTML = `<b style="display:block;font-size:15.5px">⏳ Загружаю фото (${i + 1} из ${files.length})…</b><small>не нажимай повторно, скоро откроется разбор</small>`;
       try {
-        const [fid, meta] = await saveFile(files[i]);
+        let rawDataUrl = '';
+        const [fid, meta] = await saveFile(files[i], { maxSide: 1400, quality: 0.72, onData: d => { rawDataUrl = d; } });
+        const b64 = rawDataUrl.startsWith('data:image/jpeg;base64,') ? rawDataUrl.slice('data:image/jpeg;base64,'.length) : '';
         const rid = uid(), now = Date.now();
         if (!firstId) firstId = rid;
         const canAi = !!(CFG.sendUrl && online && mode === 'fb');
@@ -3940,14 +3944,14 @@ async function handleInboxPhotos(fileList) {
           items: [], by: author() || payer, createdAt: now, updatedAt: now
         };
         putSilent('inbox', rid, rec);
-        if (canAi) created.push({ rid, fid, cur });
+        if (canAi) created.push({ rid, fid, cur, day: today, b64 });
       } catch (err) { toast(err.message || 'Не удалось сохранить фото'); }
     }
   } finally { _ibUploading = false; }
   if (firstId) {
     haptic('medium');
     openInboxItem(firstId);
-    created.forEach(x => ibEnqueueParse(x.rid, x.fid, x.cur));
+    created.forEach(x => ibEnqueueParse(x.rid, x.fid, x.cur, x.day, x.b64));
   }
 }
 function putSilent(sec, id, obj) {
@@ -3956,9 +3960,9 @@ function putSilent(sec, id, obj) {
   saveCache(); render(); sheetPoke();
   if (mode === 'fb') fbWrite(`${sec}/${id}`, val);
 }
-function ibEnqueueParse(rid, fid, curHint) {
-  if (_ibParseQ.some(x => x.rid === rid)) return;
-  _ibParseQ.push({ rid, fid, curHint });
+function ibEnqueueParse(rid, fid, curHint, dayHint, b64) {
+  if (_ibActiveRids.has(rid) || _ibParseQ.some(x => x.rid === rid)) return;
+  _ibParseQ.push({ rid, fid, curHint, dayHint: dayHint || todayKey(), b64: b64 || '' });
   if (!_ibParsing) ibRunParseQueue();
 }
 async function ibRunParseQueue() {
@@ -3967,41 +3971,48 @@ async function ibRunParseQueue() {
   try {
     while (_ibParseQ.length) {
       const job = _ibParseQ.shift();
-      await parseInboxReceipt(job.rid, job.fid, job.curHint);
-      if (_ibParseQ.length) await new Promise(r => setTimeout(r, 900)); // не шлём 2 чека в одну миллисекунду (лимит Gemini)
+      await parseInboxReceipt(job.rid, job.fid, job.curHint, job.dayHint, job.b64);
+      if (_ibParseQ.length) await new Promise(r => setTimeout(r, 500));
     }
   } finally { _ibParsing = false; }
 }
-async function parseInboxReceipt(rid, fid, curHint) {
+async function parseInboxReceipt(rid, fid, curHint, dayHint, b64) {
   if (!CFG.sendUrl || !online) return;
   const curRec = data.inbox?.[rid];
   if (!curRec) return;
-  if (curRec.status !== 'parsing') putSilent('inbox', rid, { ...curRec, status: 'parsing' });
-  if (ibf && !ibf.expId && ibf.id === rid) { ibf.status = 'parsing'; ibPaint(); }
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const j = await botPost({ a: 'parse_receipt', f: fid, rid, cur: curHint || '' });
-      if (j?.ok && j.parsed) {
-        const p = j.parsed, live = data.inbox?.[rid];
-        if (live) {
-          const merged = { ...live, title: p.title || live.title, date: p.date || live.date, cur: curEnsure(p.cur) || live.cur, total: +p.total || 0, tax: +p.tax || 0, discount: +p.discount || 0, cat: p.cat || live.cat, items: Array.isArray(p.items) ? p.items : [], status: 'ready' };
-          (data.inbox ||= {})[rid] = clean(merged); saveCache(); render();
-          if (ibf && !ibf.expId && ibf.id === rid) { Object.assign(ibf, { title: merged.title, date: merged.date, cur: merged.cur, total: merged.total ? inpN(merged.total, 2) : '', tax: merged.tax, discount: merged.discount, cat: merged.cat, items: merged.items.map(x => ({ ...x, who: [...(x.who || [])] })), status: 'ready' }); ibPaint(); }
-          toast(`✨ Распознан: ${merged.title}`);
+  _ibActiveRids.add(rid);
+  try {
+    if (curRec.status !== 'parsing') putSilent('inbox', rid, { ...curRec, status: 'parsing' });
+    if (ibf && !ibf.expId && ibf.id === rid) { ibf.status = 'parsing'; ibPaint(); }
+    const payload = { a: 'parse_receipt', f: fid, rid, cur: curHint || curRec.cur || '', day: dayHint || curRec.date || todayKey() };
+    if (b64 && b64.length < 900000) { payload.b64 = b64; payload.mime = 'image/jpeg'; }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const j = await botPost(payload);
+        if (j?.ok && j.parsed) {
+          const p = j.parsed, live = data.inbox?.[rid];
+          if (live) {
+            const merged = { ...live, title: p.title || live.title, date: p.date || live.date, cur: curEnsure(p.cur) || live.cur, total: +p.total || 0, tax: +p.tax || 0, discount: +p.discount || 0, cat: p.cat || live.cat, items: Array.isArray(p.items) ? p.items : [], status: 'ready' };
+            (data.inbox ||= {})[rid] = clean(merged); saveCache(); render();
+            if (ibf && !ibf.expId && ibf.id === rid) { Object.assign(ibf, { title: merged.title, date: merged.date, cur: merged.cur, total: merged.total ? inpN(merged.total, 2) : '', tax: merged.tax, discount: merged.discount, cat: merged.cat, items: merged.items.map(x => ({ ...x, who: [...(x.who || [])] })), status: 'ready' }); ibPaint(); }
+            toast(`✨ Распознан: ${merged.title}`);
+          }
+          return;
         }
-        return;
-      }
-    } catch (err) { console.error(err); }
-    if (attempt === 0) await new Promise(r => setTimeout(r, 2200));
-  }
-  const live = data.inbox?.[rid];
-  if (live) putSilent('inbox', rid, { ...live, status: 'failed' });
-  if (ibf && !ibf.expId && ibf.id === rid) { ibf.status = 'failed'; ibPaint(); }
-  toast('Не удалось распознать чек — можно повторить или заполнить вручную');
+      } catch (err) { console.error(err); }
+      if (attempt === 0) await new Promise(r => setTimeout(r, 1500));
+    }
+    const live = data.inbox?.[rid];
+    if (live) putSilent('inbox', rid, { ...live, status: 'failed' });
+    if (ibf && !ibf.expId && ibf.id === rid) { ibf.status = 'failed'; ibPaint(); }
+    toast('Не удалось распознать чек — нажми «↻ Повторить» или заполни вручную');
+  } finally { _ibActiveRids.delete(rid); }
 }
 function syncPendingInbox() {
   if (!CFG.sendUrl || !online || mode !== 'fb') return;
-  inboxList().filter(x => x.status === 'pending' && x.fileId).forEach(x => ibEnqueueParse(x.id, x.fileId, x.cur));
+  const now = Date.now();
+  inboxList().filter(x => x.fileId && (x.status === 'pending' || (x.status === 'parsing' && now - (x.updatedAt || x.createdAt || 0) > 25000)))
+    .forEach(x => ibEnqueueParse(x.id, x.fileId, x.cur, x.date));
 }
 function addInboxCash(rawText) {
   const p = parseCashLocal(rawText);
@@ -4051,6 +4062,9 @@ function openInboxItem(rid) {
   openSheet(ibHtml(), { key: 'inbox:' + rid, foot: ibFoot(), reopen: () => { if (!data.inbox?.[rid]) return false; openInboxItem(rid); } });
   ibf = st;
   loadInboxThumbs();
+  if (st.status === 'parsing' && st.fileId && !_ibActiveRids.has(rid) && Date.now() - (rec.updatedAt || rec.createdAt || 0) > 25000) {
+    ibEnqueueParse(rid, st.fileId, st.cur, st.date);
+  }
 }
 function openExpenseReceipt(expId) {
   const exp = data.expenses?.[expId];
@@ -4103,7 +4117,7 @@ function ibSyncFields() {
   if (d && d.value) ibf.date = d.value;
 }
 function ibSaveDraft(immediate) {
-  if (!ibf || ibf.expId) return;
+  if (!ibf || ibf.expId || ibf.status === 'parsing') return;
   const st = ibf;
   const run = () => {
     const prev = data.inbox?.[st.id]; if (!prev) return;
@@ -4131,7 +4145,7 @@ function ibHtml() {
   const navBtns = !isEdit && L.length > 1 ? `<button type="button" class="chip" style="padding:4px 9px;font-size:12.5px" data-iblist>← Все (${L.length})</button>
     <span class="ib-nav"><button type="button" data-ibgo="${pos > 0 ? esc(L[pos - 1].id) : ''}" ${pos <= 0 ? 'disabled' : ''}>‹</button><span>${pos + 1}/${L.length}</span><button type="button" data-ibgo="${pos >= 0 && pos < L.length - 1 ? esc(L[pos + 1].id) : ''}" ${pos < 0 || pos >= L.length - 1 ? 'disabled' : ''}>›</button></span>` : '';
   const picBar = st.fileId ? `<button type="button" class="ib-picbar" data-file="${esc(st.fileId)}"><span class="ib-thumb" data-ibthumb="${esc(st.fileId)}">🧾</span><div class="grow"><b style="font-size:14px;display:block">Фото чека</b><small class="muted" style="font-size:12px">Нажми, чтобы увеличить и сверить</small></div><span style="color:var(--link);font-size:13px;font-weight:600">Открыть ›</span></button>` : '';
-  const statBar = st.status === 'parsing' ? `<div class="ib-stat">✨ Распознаю позиции чека через ИИ…</div>`
+  const statBar = st.status === 'parsing' ? `<div class="ib-stat"><span class="grow">✨ Распознаю позиции чека через ИИ…</span><button type="button" class="chip link" style="padding:3px 9px;font-size:12px" data-ibparse>↻ Повторить</button></div>`
     : st.status === 'pending' ? `<div class="ib-stat warn"><span class="grow">📴 Снято офлайн — ещё не распознано</span><button type="button" class="chip link" style="padding:4px 10px" data-ibparse>✨ Распознать</button></div>`
     : st.status === 'failed' ? `<div class="ib-stat warn"><span class="grow">⚠️ Не удалось распознать — заполни или повтори</span><button type="button" class="chip link" style="padding:4px 10px" data-ibparse>✨ Повторить</button></div>` : '';
   const perAll = total > 0 && P.length ? `по ${fmtM(total / P.length, cur)}` : '';
@@ -4305,7 +4319,7 @@ function inboxClick(e, T) {
   if (!ibf || !q('#sheet')) return false;
   if (q('[data-iblist]')) { ibSaveDraft(true); sheetBack = []; openInboxList(); return true; }
   if ((b = q('[data-ibgo]'))) { if (b.dataset.ibgo) { ibSaveDraft(true); sheetBack = []; openInboxItem(b.dataset.ibgo); } return true; }
-  if (q('[data-ibparse]')) { if (ibf.fileId && !ibf.expId) ibEnqueueParse(ibf.id, ibf.fileId, ibf.cur); return true; }
+  if (q('[data-ibparse]')) { if (ibf.fileId && !ibf.expId) { _ibActiveRids.delete(ibf.id); ibEnqueueParse(ibf.id, ibf.fileId, ibf.cur, ibf.date); } return true; }
   if ((b = q('[data-ibpayer]'))) { ibSyncFields(); ibf.payer = b.dataset.ibpayer; haptic('soft'); ibPaint(); ibSaveDraft(); return true; }
   if ((b = q('[data-ibwho]'))) {
     ibSyncFields(); const [i, p] = b.dataset.ibwho.split('|'), it = ibf.items[+i]; if (!it) return true;

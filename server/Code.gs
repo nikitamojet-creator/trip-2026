@@ -808,7 +808,9 @@ function classifyFileWithGemini(b64, mime, fileNameStr, caption, by, d) {
       if (code === 429 || code === 503) continue;
       if (code !== 200) { console.log('gemini ' + models[i] + ' http ' + code); return null; }
       const j = JSON.parse(r.getContentText());
-      let txt = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts && j.candidates[0].content.parts[0] && j.candidates[0].content.parts[0].text;
+      const parts = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts;
+      const outPart = Array.isArray(parts) ? (parts.find(function (p) { return p && !p.thought && p.text; }) || parts[parts.length - 1]) : null;
+      let txt = outPart && outPart.text;
       if (!txt) continue;
       txt = String(txt).replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
       const parsed = JSON.parse(txt);
@@ -1177,28 +1179,31 @@ function parseReceiptWithGemini(b64, mime, caption, d, todayIso, curHint) {
     '}',
     'Правила:',
     '- price в items — итоговая сумма ЭТОЙ СТРОКИ (уже умноженная на qty, если qty > 1). Все числа положительные.',
-    '- Названия позиций на тайском/индонезийском/английском обязательно переводи на короткий понятный русский в поле name, а оригинал клади в orig (если чек уже на русском, orig="").',
+    '- Названия позиций на тайском/индонезийском/английском переводи на короткий ТОЧНЫЙ русский в поле name, а оригинал клади в orig (если чек уже на русском, orig=""). Примеры тайского: โอนิกิริ=Онигири, ไข่ไก่=Яйца, คารามูโช่/เลย์=Чипсы, น้ำแข็ง=Лёд, น้ำเปล่า=Вода, เบียร์=Пиво, ไซเดอร์=Сидр, ขนมปัง=Хлеб. НЕ выдумывай "Напиток" или "Йогурт", если не уверен — пиши понятный транслит/описание из оригинала.',
     '- НЕ включай строки Total / Subtotal / Итого / Cash / Change / Сдача / Наличные / VAT / Service Charge в items!',
     '- Если отдельно указаны Service Charge (10%) или VAT (7%), сложи их в поле tax; скидку — в discount; итоговую сумму к оплате — в total.',
     '- Если это банковский скрин, такси или короткий чек без позиций — верни 1 позицию с названием title и price = total.',
     '- Учитывай, что в Таиланде цены в THB (฿), в Индонезии в IDR (часто 150.000 = 150000, без копеек).'
   ].join('\n');
-  const body = {
-    contents: [{ parts: [{ inline_data: { mime_type: mime, data: b64 } }, { text: prompt }] }],
-    generationConfig: { responseMimeType: 'application/json', thinkingConfig: { thinkingBudget: 0 }, temperature: 0.1, maxOutputTokens: 2600 }
-  };
-  const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-flash'];
+  const models = [['gemini-2.5-flash', 0], ['gemini-2.5-flash-lite', 0], ['gemini-2.5-flash', 0]];
   for (let i = 0; i < models.length; i++) {
-    if (i > 0) Utilities.sleep(1600);
+    if (i > 0) Utilities.sleep(900);
+    const mdl = models[i][0], tb = models[i][1];
+    const body = {
+      contents: [{ parts: [{ inline_data: { mime_type: mime, data: b64 } }, { text: prompt }] }],
+      generationConfig: { responseMimeType: 'application/json', thinkingConfig: { thinkingBudget: tb }, temperature: 0.1, maxOutputTokens: 2600 }
+    };
     try {
-      const r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + models[i] + ':generateContent?key=' + encodeURIComponent(key), {
+      const r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + mdl + ':generateContent?key=' + encodeURIComponent(key), {
         method: 'post', contentType: 'application/json', payload: JSON.stringify(body), muteHttpExceptions: true
       });
       const code = r.getResponseCode();
-      if (code === 429 || code === 503 || code === 500) { console.log('receipt gemini ' + models[i] + ' http ' + code + ' retry'); continue; }
-      if (code !== 200) { console.log('receipt gemini ' + models[i] + ' http ' + code); return null; }
+      if (code === 429 || code === 503 || code === 500) { console.log('receipt gemini ' + mdl + ' http ' + code + ' retry'); continue; }
+      if (code !== 200) { console.log('receipt gemini ' + mdl + ' http ' + code); return null; }
       const j = JSON.parse(r.getContentText());
-      let txt = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts && j.candidates[0].content.parts[0] && j.candidates[0].content.parts[0].text;
+      const parts = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts;
+      const outPart = Array.isArray(parts) ? (parts.find(function (p) { return p && !p.thought && p.text; }) || parts[parts.length - 1]) : null;
+      let txt = outPart && outPart.text;
       if (!txt) continue;
       txt = String(txt).replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
       const parsed = JSON.parse(txt);
@@ -1473,16 +1478,32 @@ function handleInboxCallback(cq, act, rid, chat, trip, msg, isGroup) {
 }
 function parseReceiptApi(req) {
   if (!req || !TRIP_RE.test(req.t || '') || !FILE_RE.test(req.f || '')) return { ok: false, error: 'bad_request' };
-  const fObj = getJson(DB + '/trips/' + req.t + '/files/' + req.f + '.json');
-  if (!fObj || !fObj.data) return { ok: false, error: 'not_found' };
-  const m = /^data:([^;]+);base64,(.+)$/.exec(String(fObj.data));
-  if (!m) return { ok: false, error: 'bad_file' };
-  const d = tripData(req.t);
-  if (!d.meta) return { ok: false, error: 'not_found' };
-  const z = zones(d), loc = tripLocalNow(d, z, Date.now()); z.flush();
-  const curHint = String(req.cur || '') || tripCurOn(d, loc.day);
-  const parsed = parseReceiptWithGemini(m[2], m[1], String(req.cap || ''), d, loc.day, curHint);
-  if (!parsed) return { ok: false, error: 'parse_failed' };
+  let b64 = '', mime = 'image/jpeg';
+  if (req.b64 && typeof req.b64 === 'string' && req.b64.length > 100 && req.b64.length < 2500000) {
+    b64 = req.b64;
+    mime = /^image\/(jpe?g|png|webp)$/.test(String(req.mime || '')) ? String(req.mime) : 'image/jpeg';
+  } else {
+    const fObj = getJson(DB + '/trips/' + req.t + '/files/' + req.f + '.json');
+    if (!fObj || !fObj.data) return { ok: false, error: 'not_found' };
+    const m = /^data:([^;]+);base64,(.+)$/.exec(String(fObj.data));
+    if (!m) return { ok: false, error: 'bad_file' };
+    mime = m[1]; b64 = m[2];
+  }
+  let day = /^\d{4}-\d\d-\d\d$/.test(String(req.day || '')) ? String(req.day) : '';
+  let curHint = /^[A-Z]{3}$/.test(String(req.cur || '').toUpperCase()) ? String(req.cur).toUpperCase() : '';
+  let d = null;
+  if (!day || !curHint) {
+    d = tripData(req.t);
+    if (!d.meta) return { ok: false, error: 'not_found' };
+    const z = zones(d), loc = tripLocalNow(d, z, Date.now()); z.flush();
+    if (!day) day = loc.day;
+    if (!curHint) curHint = tripCurOn(d, day);
+  }
+  const parsed = parseReceiptWithGemini(b64, mime, String(req.cap || ''), d, day, curHint);
+  if (!parsed) {
+    if (req.rid && FILE_RE.test(req.rid)) fbPatch(req.t, 'inbox/' + req.rid, { status: 'failed', updatedAt: Date.now() });
+    return { ok: false, error: 'parse_failed' };
+  }
   if (req.rid && FILE_RE.test(req.rid)) {
     const patch = cleanObj({
       title: parsed.title, date: parsed.date, cur: parsed.cur, total: parsed.total,
