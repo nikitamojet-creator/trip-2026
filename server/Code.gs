@@ -798,14 +798,14 @@ function classifyFileWithGemini(b64, mime, fileNameStr, caption, by, d) {
     contents: [{ parts: [{ inline_data: { mime_type: mime, data: b64 } }, { text: prompt }] }],
     generationConfig: { responseMimeType: 'application/json', thinkingConfig: { thinkingBudget: 0 }, temperature: 0.1, maxOutputTokens: 350 }
   };
-  const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+  const models = ['gemini-3.1-flash-lite', 'gemini-2.5-flash'];
   for (let i = 0; i < models.length; i++) {
     try {
       const r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + models[i] + ':generateContent?key=' + encodeURIComponent(key), {
         method: 'post', contentType: 'application/json', payload: JSON.stringify(body), muteHttpExceptions: true
       });
       const code = r.getResponseCode();
-      if (code === 429 || code === 503) continue;
+      if (code === 429 || code === 503 || code === 500 || code === 404) continue;
       if (code !== 200) { console.log('gemini ' + models[i] + ' http ' + code); return null; }
       const j = JSON.parse(r.getContentText());
       const parts = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts;
@@ -1133,7 +1133,8 @@ function sanitizeParsedReceipt(raw, todayIso, curHint) {
   raw = raw && typeof raw === 'object' ? raw : {};
   const curRaw = String(raw.cur || curHint || 'RUB').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3);
   const cur = curRaw.length === 3 ? curRaw : (curHint || 'RUB');
-  const dt = /^\d{4}-\d\d-\d\d$/.test(String(raw.date || '')) ? String(raw.date) : todayIso;
+  const rawDt = String(raw.date || '');
+  const dt = /^202[5-8]-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/.test(rawDt) ? rawDt : todayIso;
   const validCats = ['food', 'home', 'move', 'fun', 'shop', 'other'];
   const cat = validCats.indexOf(String(raw.cat || '')) >= 0 ? String(raw.cat) : 'food';
   const title = String(raw.title || '').trim().slice(0, 64) || 'Чек';
@@ -1174,31 +1175,35 @@ function parseReceiptWithGemini(b64, mime, caption, d, todayIso, curHint) {
     '  "discount": 0,',
     '  "cat": "food" | "home" | "move" | "fun" | "shop" | "other",',
     '  "items": [',
-    '    { "name": "Пиво Chang ×2", "orig": "Chang Beer 2x", "qty": 2, "price": 130 }',
+    '    { "name": "Пиво Chang ×2", "qty": 2, "price": 130 }',
     '  ]',
     '}',
     'Правила:',
     '- price в items — итоговая сумма ЭТОЙ СТРОКИ (уже умноженная на qty, если qty > 1). Все числа положительные.',
-    '- Названия позиций на тайском/индонезийском/английском переводи на короткий ТОЧНЫЙ русский в поле name, а оригинал клади в orig (если чек уже на русском, orig=""). Примеры тайского: โอนิกิริ=Онигири, ไข่ไก่=Яйца, คารามูโช่/เลย์=Чипсы, น้ำแข็ง=Лёд, น้ำเปล่า=Вода, เบียร์=Пиво, ไซเดอร์=Сидр, ขนมปัง=Хлеб. НЕ выдумывай "Напиток" или "Йогурт", если не уверен — пиши понятный транслит/описание из оригинала.',
+    '- Названия позиций на тайском/индонезийском/английском переводи на короткий ТОЧНЫЙ русский в поле name (если кол-во > 1, можно дописать "×2"). Примеры тайского: โอนิกิริ=Онигири, ไข่ไก่=Яйца, คารามูโช่/เลย์=Чипсы, น้ำแข็ง=Лёд, น้ำเปล่า=Вода, เบียร์=Пиво, ไซเดอร์=Сидр, ขนมปัง=Хлеб. НЕ выдумывай "Напиток" или "Йогурт", если не уверен — пиши короткий бренд/транслит с чека.',
     '- НЕ включай строки Total / Subtotal / Итого / Cash / Change / Сдача / Наличные / VAT / Service Charge в items!',
     '- Если отдельно указаны Service Charge (10%) или VAT (7%), сложи их в поле tax; скидку — в discount; итоговую сумму к оплате — в total.',
     '- Если это банковский скрин, такси или короткий чек без позиций — верни 1 позицию с названием title и price = total.',
     '- Учитывай, что в Таиланде цены в THB (฿), в Индонезии в IDR (часто 150.000 = 150000, без копеек).'
   ].join('\n');
-  const models = [['gemini-2.5-flash', 0], ['gemini-2.5-flash-lite', 0], ['gemini-2.5-flash', 0]];
+  const models = [
+    ['gemini-3.1-flash-lite', { thinkingBudget: 0 }],
+    ['gemini-3.5-flash-lite', { thinkingLevel: 'MINIMAL' }],
+    ['gemini-2.5-flash', { thinkingBudget: 0 }]
+  ];
   for (let i = 0; i < models.length; i++) {
-    if (i > 0) Utilities.sleep(900);
-    const mdl = models[i][0], tb = models[i][1];
+    if (i > 0) Utilities.sleep(600);
+    const mdl = models[i][0], tc = models[i][1];
     const body = {
       contents: [{ parts: [{ inline_data: { mime_type: mime, data: b64 } }, { text: prompt }] }],
-      generationConfig: { responseMimeType: 'application/json', thinkingConfig: { thinkingBudget: tb }, temperature: 0.1, maxOutputTokens: 2600 }
+      generationConfig: { responseMimeType: 'application/json', thinkingConfig: tc, temperature: 0.1, maxOutputTokens: 2200 }
     };
     try {
       const r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + mdl + ':generateContent?key=' + encodeURIComponent(key), {
         method: 'post', contentType: 'application/json', payload: JSON.stringify(body), muteHttpExceptions: true
       });
       const code = r.getResponseCode();
-      if (code === 429 || code === 503 || code === 500) { console.log('receipt gemini ' + mdl + ' http ' + code + ' retry'); continue; }
+      if (code === 429 || code === 503 || code === 500 || code === 404) { console.log('receipt gemini ' + mdl + ' http ' + code + ' retry'); continue; }
       if (code !== 200) { console.log('receipt gemini ' + mdl + ' http ' + code); return null; }
       const j = JSON.parse(r.getContentText());
       const parts = j && j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts;

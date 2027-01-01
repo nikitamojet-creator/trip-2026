@@ -3932,7 +3932,7 @@ async function handleInboxPhotos(fileList) {
       if (drop && files.length > 1) drop.innerHTML = `<b style="display:block;font-size:15.5px">⏳ Загружаю фото (${i + 1} из ${files.length})…</b><small>не нажимай повторно, скоро откроется разбор</small>`;
       try {
         let rawDataUrl = '';
-        const [fid, meta] = await saveFile(files[i], { maxSide: 1400, quality: 0.72, onData: d => { rawDataUrl = d; } });
+        const [fid, meta] = await saveFile(files[i], { maxSide: 1280, quality: 0.68, onData: d => { rawDataUrl = d; } });
         const b64 = rawDataUrl.startsWith('data:image/jpeg;base64,') ? rawDataUrl.slice('data:image/jpeg;base64,'.length) : '';
         const rid = uid(), now = Date.now();
         if (!firstId) firstId = rid;
@@ -3992,7 +3992,8 @@ async function parseInboxReceipt(rid, fid, curHint, dayHint, b64) {
         if (j?.ok && j.parsed) {
           const p = j.parsed, live = data.inbox?.[rid];
           if (live) {
-            const merged = { ...live, title: p.title || live.title, date: p.date || live.date, cur: curEnsure(p.cur) || live.cur, total: +p.total || 0, tax: +p.tax || 0, discount: +p.discount || 0, cat: p.cat || live.cat, items: Array.isArray(p.items) ? p.items : [], status: 'ready' };
+            const safeDt = /^202[5-8]-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/.test(String(p.date || '')) ? p.date : live.date;
+            const merged = { ...live, title: p.title || live.title, date: safeDt, cur: curEnsure(p.cur) || live.cur, total: +p.total || 0, tax: +p.tax || 0, discount: +p.discount || 0, cat: p.cat || live.cat, items: Array.isArray(p.items) ? p.items : [], status: 'ready' };
             (data.inbox ||= {})[rid] = clean(merged); saveCache(); render();
             if (ibf && !ibf.expId && ibf.id === rid) { Object.assign(ibf, { title: merged.title, date: merged.date, cur: merged.cur, total: merged.total ? inpN(merged.total, 2) : '', tax: merged.tax, discount: merged.discount, cat: merged.cat, items: merged.items.map(x => ({ ...x, who: [...(x.who || [])] })), status: 'ready' }); ibPaint(); }
             toast(`✨ Распознан: ${merged.title}`);
