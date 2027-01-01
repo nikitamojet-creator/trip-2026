@@ -1141,7 +1141,13 @@ async function saveFile(f, opt = {}) {
   if (dataUrl.length >= 5900000) throw new Error('Файл слишком большой (макс. ~4 МБ)');
   if (opt.onData) opt.onData(dataUrl);
   const id = uid(), meta = { name: f.name || 'file', type: isImg ? 'image/jpeg' : 'application/pdf', by: author() || undefined, at: Date.now() };
-  if (mode === 'fb') { if (!online) throw new Error('Нет сети. Файл можно прикрепить, когда появится связь'); await fb.set(fb.ref(fb.db, `${fb.root}/files/${id}`), { data: dataUrl, ...clean(meta) }); fileCachePut(id, { data: dataUrl, ...meta }); }
+  if (mode === 'fb') {
+    if (!online) throw new Error('Нет сети. Файл можно прикрепить, когда появится связь');
+    fileCachePut(id, { data: dataUrl, ...meta });
+    const up = fb.set(fb.ref(fb.db, `${fb.root}/files/${id}`), { data: dataUrl, ...clean(meta) });
+    if (opt.bgUpload) up.catch(err => console.error('bg file upload', err));
+    else await up;
+  }
   else (data.files ||= {})[id] = { data: dataUrl, ...meta };
   return [id, clean(meta)];
 }
@@ -3932,7 +3938,7 @@ async function handleInboxPhotos(fileList) {
       if (drop && files.length > 1) drop.innerHTML = `<b style="display:block;font-size:15.5px">⏳ Загружаю фото (${i + 1} из ${files.length})…</b><small>не нажимай повторно, скоро откроется разбор</small>`;
       try {
         let rawDataUrl = '';
-        const [fid, meta] = await saveFile(files[i], { maxSide: 1280, quality: 0.68, onData: d => { rawDataUrl = d; } });
+        const [fid, meta] = await saveFile(files[i], { maxSide: 1500, quality: 0.74, bgUpload: true, onData: d => { rawDataUrl = d; } });
         const b64 = rawDataUrl.startsWith('data:image/jpeg;base64,') ? rawDataUrl.slice('data:image/jpeg;base64,'.length) : '';
         const rid = uid(), now = Date.now();
         if (!firstId) firstId = rid;
@@ -3985,7 +3991,7 @@ async function parseInboxReceipt(rid, fid, curHint, dayHint, b64) {
     if (curRec.status !== 'parsing') putSilent('inbox', rid, { ...curRec, status: 'parsing' });
     if (ibf && !ibf.expId && ibf.id === rid) { ibf.status = 'parsing'; ibPaint(); }
     const payload = { a: 'parse_receipt', f: fid, rid, cur: curHint || curRec.cur || '', day: dayHint || curRec.date || todayKey() };
-    if (b64 && b64.length < 900000) { payload.b64 = b64; payload.mime = 'image/jpeg'; }
+    if (b64 && b64.length < 1300000) { payload.b64 = b64; payload.mime = 'image/jpeg'; }
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const j = await botPost(payload);

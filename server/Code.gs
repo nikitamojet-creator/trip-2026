@@ -1162,41 +1162,46 @@ function parseReceiptWithGemini(b64, mime, caption, d, todayIso, curHint) {
   const key = getGeminiKey();
   if (!key) return null;
   const prompt = [
-    'Ты парсер чеков и скринов оплат из путешествия (кафе, 7-Eleven, рестораны, такси Grab/Bolt, магазины, переводы).',
+    'Ты эксперт по чекам и скринам оплат из путешествий (Таиланд, Индонезия, Азия, Европа — 7-Eleven, кафе, рестораны, такси Grab/Bolt, магазины, переводы).',
     'Сегодня: ' + todayIso + '. Вероятная валюта страны: ' + curHint + '.' + (caption ? ' Подпись пользователя: ' + caption : ''),
     '',
-    'Верни СТРОГО JSON без лишнего текста:',
+    'Верни СТРОГО один JSON-объект (не массив!) без лишнего текста:',
     '{',
     '  "title": "короткое понятное название места или сути на русском (до 45 символов, напр. 7-Eleven, Ужин в кафе, Grab такси)",',
-    '  "date": "YYYY-MM-DD (дата с чека если чётко видна и это 2025-2027 год; иначе ' + todayIso + ')",',
+    '  "date": "YYYY-MM-DD (дата с чека если чётко видна и это 2025-2028; в тайских чеках буддийский год 69/70 = 2026/2027; иначе ' + todayIso + ')",',
     '  "cur": "3-буквенный ISO-код валюты (THB, IDR, RUB, KZT, USD, EUR и т.д.; если не указана — ' + curHint + ')",',
     '  "total": 640,',
     '  "tax": 0,',
     '  "discount": 0,',
     '  "cat": "food" | "home" | "move" | "fun" | "shop" | "other",',
     '  "items": [',
-    '    { "name": "Пиво Chang ×2", "qty": 2, "price": 130 }',
+    '    { "orig": "точный текст строки с чека", "name": "Пиво Chang ×2", "qty": 2, "price": 130 }',
     '  ]',
     '}',
     'Правила:',
+    '- СНАЧАЛА аккуратно перепиши оригинальную строку с чека в поле orig (если чек уже на русском, orig=""), ПОТОМ переведи именно прочитанный текст на понятный точный русский в поле name (+ бренд/вкус/объём и ×кол-во если qty > 1).',
+    '- В тайских чеках 7-Eleven буква "H" в начале названия — технический флаг полки/акции, игнорируй её при переводе.',
+    '- Чётко расшифровывай фонетические названия брендов и товаров на тайском/индонезийском по слогам (чипсы Doritos/Pringles/Karamucho/Lays, пиво Chang/Singha/San Miguel, сидр Moose, онигири, соль, яйца, газировка и т.п.).',
+    '- ЗАПРЕЩЕНО писать бесполезные заглушки "Напиток", "Товар", "Продукт", "Еда" — всегда называй конкретный продукт и бренд/вкус!',
     '- price в items — итоговая сумма ЭТОЙ СТРОКИ (уже умноженная на qty, если qty > 1). Все числа положительные.',
-    '- Названия позиций на тайском/индонезийском/английском переводи на короткий ТОЧНЫЙ русский в поле name (если кол-во > 1, можно дописать "×2"). Примеры тайского: โอนิกิริ=Онигири, ไข่ไก่=Яйца, คารามูโช่/เลย์=Чипсы, น้ำแข็ง=Лёд, น้ำเปล่า=Вода, เบียร์=Пиво, ไซเดอร์=Сидр, ขนมปัง=Хлеб. НЕ выдумывай "Напиток" или "Йогурт", если не уверен — пиши короткий бренд/транслит с чека.',
     '- НЕ включай строки Total / Subtotal / Итого / Cash / Change / Сдача / Наличные / VAT / Service Charge в items!',
     '- Если отдельно указаны Service Charge (10%) или VAT (7%), сложи их в поле tax; скидку — в discount; итоговую сумму к оплате — в total.',
     '- Если это банковский скрин, такси или короткий чек без позиций — верни 1 позицию с названием title и price = total.',
     '- Учитывай, что в Таиланде цены в THB (฿), в Индонезии в IDR (часто 150.000 = 150000, без копеек).'
   ].join('\n');
   const models = [
-    ['gemini-3.1-flash-lite', { thinkingBudget: 0 }],
-    ['gemini-3.5-flash-lite', { thinkingLevel: 'MINIMAL' }],
-    ['gemini-2.5-flash', { thinkingBudget: 0 }]
+    ['gemini-3-flash-preview', { mediaResolution: 'MEDIA_RESOLUTION_HIGH', thinkingConfig: { thinkingLevel: 'MINIMAL' } }],
+    ['gemini-3.5-flash-lite', { thinkingConfig: { thinkingLevel: 'MINIMAL' } }],
+    ['gemini-2.5-flash', { mediaResolution: 'MEDIA_RESOLUTION_HIGH', thinkingConfig: { thinkingBudget: 512 } }],
+    ['gemini-3.1-flash-lite', { thinkingConfig: { thinkingBudget: 0 } }]
   ];
   for (let i = 0; i < models.length; i++) {
-    if (i > 0) Utilities.sleep(600);
-    const mdl = models[i][0], tc = models[i][1];
+    if (i > 0) Utilities.sleep(500);
+    const mdl = models[i][0], extra = models[i][1];
+    const genCfg = Object.assign({ responseMimeType: 'application/json', temperature: 0.1, maxOutputTokens: 2800 }, extra);
     const body = {
       contents: [{ parts: [{ inline_data: { mime_type: mime, data: b64 } }, { text: prompt }] }],
-      generationConfig: { responseMimeType: 'application/json', thinkingConfig: tc, temperature: 0.1, maxOutputTokens: 2200 }
+      generationConfig: genCfg
     };
     try {
       const r = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + mdl + ':generateContent?key=' + encodeURIComponent(key), {
@@ -1211,7 +1216,8 @@ function parseReceiptWithGemini(b64, mime, caption, d, todayIso, curHint) {
       let txt = outPart && outPart.text;
       if (!txt) continue;
       txt = String(txt).replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-      const parsed = JSON.parse(txt);
+      let parsed = JSON.parse(txt);
+      if (Array.isArray(parsed)) parsed = parsed[0];
       if (parsed && typeof parsed === 'object') return sanitizeParsedReceipt(parsed, todayIso, curHint);
     } catch (err) { console.log('receipt gemini err: ' + String(err).slice(0, 80)); }
   }
